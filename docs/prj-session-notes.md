@@ -80,7 +80,7 @@ herdadas do lab 7: liberação síncrona (t0 no futuro) não feita; medição co
 
 | Ticket | O quê | Validação |
 |---|---|---|
-| **PRJ-01** | malha interna: (a) dinâmica, (c) linearização, (d)(e) PI, ur constante | u → ur sem sobressinal (polos duplos em −92 rad/s, assenta ~60 ms) |
+| **PRJ-01** | malha interna: (a) dinâmica, (c) linearização, (d)(e) PI, ur constante | u → ur: polos duplos em −92 rad/s, MAS o zero do PI em −46 dá sobressinal ≈ 13,5 % (e⁻²) em t ≈ 22 ms; assenta (2 %) ~60 ms |
 | PRJ-02 | (b) cinemática | robô anda com u da malha interna |
 | PRJ-03 | (i) referência + (f)(g)(h) → malha fechada | y segue xr (círculos de raio 5/π ≈ 1,59 m) |
 | PRJ-04 | log/display: y(k), xr, yr + tempo de computação (arrays locais?) | gráfico item 4 |
@@ -94,7 +94,7 @@ herdadas do lab 7: liberação síncrona (t0 no futuro) não feita; medição co
   (1) f(u) e F lidos da eq. (2) — conferir antes de codar (leitura do PDF:
   provavelmente f(u) = [0,00431·u2²; 0,18510·u1·u2]? **não afirmar**, deixar
   ele montar e conferir com o paper/enunciado); (2) polos da malha PI
-  (s² + 184 s + 8464 = (s + 92)² → crítico, sem sobressinal, ~5,8/92 ≈ 63 ms);
+  (s² + 184 s + 8464 = (s + 92)² → polos críticos; resposta a degrau em ur TEM sobressinal ≈ 13,5 % por causa do zero em −Ki/Kp = −46 — corrigido em 01/12);
   (3) volume de log a 1 ms.
 - `docs/prj.pdf`, estas notas e o `CLAUDE.md` serão commitados por ele no
   primeiro passo do PRJ-01.
