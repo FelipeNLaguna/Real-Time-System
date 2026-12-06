@@ -1,0 +1,126 @@
+#include "rt_tasks.h"
+#include "calculus.h"
+#include <errno.h>
+#include <stdio.h>
+#include <string.h>
+
+void *gen_torque(void *data_t_torque){
+    Torque *data_torque = (Torque *)data_t_torque;
+
+    double f_inv[2][2];
+    if(inv_matrix(f_inv, F_MAT) != 0){
+        fprintf(stderr, "gen_torque: F matrix is singular\n");
+        return (void *)(intptr_t)1;
+    }
+
+    struct timespec next_activation;
+    next_activation.tv_sec = data_torque->timer_init.tv_sec;
+    next_activation.tv_nsec = data_torque->timer_init.tv_nsec;
+
+    int64_t time_init = timespec_to_ns(data_torque->timer_init);
+    int64_t next_activation_ns = time_init;
+
+    double u[2];
+    double v[2];
+    double f_val[2];
+    double diff[2];
+    double tau[2];
+    int ret_wait;
+    int ret_clk_n;
+
+    while(next_activation_ns - time_init < DURATION_NS){
+
+        /* Read u */
+        while(((ret_wait = sem_wait(&data_torque->cs_u->sem_variable_u)) == -1) && errno == EINTR){
+            // try again after EINTR
+        }
+        if(ret_wait == -1){
+            perror("gen_torque: sem_wait cs_u");
+            return (void *)(intptr_t)1;
+        }
+        u[0] = data_torque->cs_u->u_rt[0];
+        u[1] = data_torque->cs_u->u_rt[1];
+        if(sem_post(&data_torque->cs_u->sem_variable_u) < 0){
+            perror("gen_torque: sem_post cs_u");
+            return (void *)(intptr_t)1;
+        }
+
+        /* Read v_cmd_1 */
+        while(((ret_wait = sem_wait(&data_torque->cs_v_cmd_1->sem_v_cmd_1)) == -1) && errno == EINTR){
+            // try again after EINTR
+        }
+        if(ret_wait == -1){
+            perror("gen_torque: sem_wait cs_v_cmd_1");
+            return (void *)(intptr_t)1;
+        }
+        v[0] = data_torque->cs_v_cmd_1->v_cmd_1;
+        if(sem_post(&data_torque->cs_v_cmd_1->sem_v_cmd_1) < 0){
+            perror("gen_torque: sem_post cs_v_cmd_1");
+            return (void *)(intptr_t)1;
+        }
+
+        /* Read v_cmd_2 */
+        while(((ret_wait = sem_wait(&data_torque->cs_v_cmd_2->sem_v_cmd_2)) == -1) && errno == EINTR){
+            // try again after EINTR
+        }
+        if(ret_wait == -1){
+            perror("gen_torque: sem_wait cs_v_cmd_2");
+            return (void *)(intptr_t)1;
+        }
+        v[1] = data_torque->cs_v_cmd_2->v_cmd_2;
+        if(sem_post(&data_torque->cs_v_cmd_2->sem_v_cmd_2) < 0){
+            perror("gen_torque: sem_post cs_v_cmd_2");
+            return (void *)(intptr_t)1;
+        }
+
+        /* tau = F^-1 * (v - f(u)) */
+        f_u(u, f_val);
+        diff[0] = v[0] - f_val[0];
+        diff[1] = v[1] - f_val[1];
+
+        tau[0] = f_inv[0][0] * diff[0] + f_inv[0][1] * diff[1];
+        tau[1] = f_inv[1][0] * diff[0] + f_inv[1][1] * diff[1];
+
+        /* Write torque */
+        while(((ret_wait = sem_wait(&data_torque->cs_torque->sem_torque)) == -1) && errno == EINTR){
+            // try again after EINTR
+        }
+        if(ret_wait == -1){
+            perror("gen_torque: sem_wait cs_torque");
+            return (void *)(intptr_t)1;
+        }
+        data_torque->cs_torque->torque[0] = tau[0];
+        data_torque->cs_torque->torque[1] = tau[1];
+        if(sem_post(&data_torque->cs_torque->sem_torque) < 0){
+            perror("gen_torque: sem_post cs_torque");
+            return (void *)(intptr_t)1;
+        }
+
+        timespec_add_ns(&next_activation, T_TORQUE_NS);
+        next_activation_ns = timespec_to_ns(next_activation);
+
+        ret_clk_n = clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &next_activation, NULL);
+        while(ret_clk_n == EINTR){
+            ret_clk_n = clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &next_activation, NULL);
+        }
+        if(ret_clk_n > 0){
+            fprintf(stderr, "gen_torque: clock_nanosleep: %s\n", strerror(ret_clk_n));
+            return (void *)(intptr_t)1;
+        }
+    }
+
+    while(((ret_wait = sem_wait(&data_torque->cs_end->sem_end)) == -1) && errno == EINTR){
+        // try again after EINTR
+    }
+    if(ret_wait == -1){
+        perror("gen_torque: sem_wait cs_end");
+        return (void *)(intptr_t)1;
+    }
+    data_torque->cs_end->num_threads_finished++;
+    if(sem_post(&data_torque->cs_end->sem_end) < 0){
+        perror("gen_torque: sem_post cs_end");
+        return (void *)(intptr_t)1;
+    }
+
+    return (void *)(intptr_t)0;
+}

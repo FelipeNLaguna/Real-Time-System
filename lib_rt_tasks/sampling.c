@@ -62,7 +62,7 @@ void *sampling(void *data_tasks){
                 data_sampling->log_thread.y[2] = y_value[2];
                 data_sampling->log_thread.process_name = TASK_SAMPLING;
                 
-                if(buffer_append(data_sampling->log_thread, &data_sampling->buf) < 0){
+                if(buffer_append(&data_sampling->log_thread, &data_sampling->buf) < 0){
                     fprintf(stderr, "sampling: buffer_append\n");
                     if(sem_post(&data_sampling->sem_buffer) < 0){
                         perror("sampling: sem_post sem_buffer");

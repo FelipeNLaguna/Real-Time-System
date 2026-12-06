@@ -72,7 +72,7 @@ void *gen_u(void *data_tasks){
                 data_u->log_thread.u[1] = vector_u[1];
                 data_u->log_thread.process_name = TASK_GEN_U;
                 
-                if(buffer_append(data_u->log_thread, &data_u->buf) < 0){
+                if(buffer_append(&data_u->log_thread, &data_u->buf) < 0){
                     fprintf(stderr, "generate u: buffer_append\n");
                     if(sem_post(&data_u->sem_buffer) < 0){
                         perror("generate u: sem_post sem_buffer");

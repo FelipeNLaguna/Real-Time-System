@@ -13,6 +13,10 @@
 #include <pthread.h>
 #include "rt_tasks.h"
 
+#define PRIO_NEW_GEN_U  90
+#define PRIO_GEN_TORQUE 80
+#define PRIO_V_CMD      70
+
 int create_threads(pthread_t *thread, void *(*start_routine)(void *), void *arg, int policy, int priority){
     pthread_attr_t attr;
     struct sched_param param;
@@ -48,116 +52,145 @@ int create_threads(pthread_t *thread, void *(*start_routine)(void *), void *arg,
     return ret;
 }
 
-int main(int argc, char *argv[]){
-
-    if(argc < 2){
-        fprintf(stderr, "Miss the file name\n");
-        return 1;
-    }
-
+int main(void){
 
     if(mlockall(MCL_CURRENT | MCL_FUTURE) == -1){
         perror("main: mlockall");
         return 1;
     }
 
-    struct data_tasks data_main;
+    struct critical_u cs_u;
+    struct critical_torque cs_torque;
+    struct critical_v_cmd_1 cs_v_cmd_1;
+    struct critical_v_cmd_2 cs_v_cmd_2;
+    struct critical_u_r cs_u_r;
+    struct critical_end cs_end;
 
-    sem_init(&data_main.sem_variable_y, 0, 1);
-    sem_init(&data_main.sem_variable_u, 0 ,1);
-    sem_init(&data_main.sem_buffer, 0, 1);
-    sem_init(&data_main.can_send, 0, BUFFER_SIZE-1);
-    sem_init(&data_main.can_save, 0, 0);
-    sem_init(&data_main.sem_end,0 ,1);
-
-    buffer_init(&data_main.buf);
-
-    data_main.u_rt[0] = 1;
-    data_main.u_rt[1] = 0.2 * M_PI;
-    data_main.y_rt[0] = 0.3;
-    data_main.y_rt[1] = 0;
-    data_main.y_rt[2] = 0;
-    data_main.num_threads_finished = 0;
-    data_main.file_name = argv[1];
-
-    if(clock_gettime(CLOCK_MONOTONIC, &data_main.timer_init) == -1){
-        perror("init: clock_gettime");
+    if(sem_init(&cs_u.sem_variable_u, 0, 1) == -1){
+        perror("main: sem_init cs_u");
+        return 1;
+    }
+    if(sem_init(&cs_torque.sem_torque, 0, 1) == -1){
+        perror("main: sem_init cs_torque");
+        return 1;
+    }
+    if(sem_init(&cs_v_cmd_1.sem_v_cmd_1, 0, 1) == -1){
+        perror("main: sem_init cs_v_cmd_1");
+        return 1;
+    }
+    if(sem_init(&cs_v_cmd_2.sem_v_cmd_2, 0, 1) == -1){
+        perror("main: sem_init cs_v_cmd_2");
+        return 1;
+    }
+    if(sem_init(&cs_u_r.sem_u_r, 0, 1) == -1){
+        perror("main: sem_init cs_u_r");
+        return 1;
+    }
+    if(sem_init(&cs_end.sem_end, 0, 1) == -1){
+        perror("main: sem_init cs_end");
         return 1;
     }
 
-    pthread_t t_simulator;
-    pthread_t t_generate_u;
-    pthread_t t_sampling;
-    pthread_t t_logger;
-    pthread_t t_display;
+    cs_u.u_rt[0] = 0.0;
+    cs_u.u_rt[1] = 0.0;
+    cs_torque.torque[0] = 0.0;
+    cs_torque.torque[1] = 0.0;
+    cs_v_cmd_1.v_cmd_1 = 0.0;
+    cs_v_cmd_2.v_cmd_2 = 0.0;
+    cs_u_r.u_r[0] = 1.0;
+    cs_u_r.u_r[1] = 0.0;
+    cs_end.num_threads_finished = 0;
 
-    if(create_threads(&t_simulator, simulator, &data_main, SCHED_FIFO, PRIO_SIM) != 0){
-        return 1;
-    }
-    if(create_threads(&t_generate_u, gen_u, &data_main, SCHED_FIFO, PRIO_GEN_U) != 0){
-        return 1;
-    }
-    if(create_threads(&t_sampling, sampling, &data_main, SCHED_FIFO, PRIO_SAMPLING) != 0){
-        return 1;
-    }
-    if(create_threads(&t_logger, logger, &data_main, SCHED_OTHER, 0) != 0){
-        return 1;
-    }
-    if(create_threads(&t_display, display, &data_main, SCHED_OTHER, 0) != 0){
+    struct timespec timer_init;
+    if(clock_gettime(CLOCK_MONOTONIC, &timer_init) == -1){
+        perror("main: clock_gettime");
         return 1;
     }
 
-    void *return_sim;
-    void *return_gen_u;
-    void *return_sampling;
-    void *return_logger;
-    void *return_display;
+    Gen_u data_gen_u = {0};
+    data_gen_u.cs_u = &cs_u;
+    data_gen_u.cs_torque = &cs_torque;
+    data_gen_u.timer_init = timer_init;
+    data_gen_u.cs_end = &cs_end;
 
-    pthread_join(t_simulator, &return_sim);
-    pthread_join(t_generate_u, &return_gen_u);
-    pthread_join(t_sampling, &return_sampling);
-    
-    if(sem_post(&data_main.can_save) < 0){
-        perror("main: sem_post can_save");
+    Torque data_torque = {0};
+    data_torque.cs_torque = &cs_torque;
+    data_torque.cs_u = &cs_u;
+    data_torque.cs_v_cmd_1 = &cs_v_cmd_1;
+    data_torque.cs_v_cmd_2 = &cs_v_cmd_2;
+    data_torque.timer_init = timer_init;
+    data_torque.cs_end = &cs_end;
+
+    V_cmd_1 data_v_cmd_1 = {0};
+    data_v_cmd_1.cs_u = &cs_u;
+    data_v_cmd_1.cs_u_r = &cs_u_r;
+    data_v_cmd_1.cs_v_cmd_1 = &cs_v_cmd_1;
+    data_v_cmd_1.timer_init = timer_init;
+    data_v_cmd_1.cs_end = &cs_end;
+
+    V_cmd_2 data_v_cmd_2 = {0};
+    data_v_cmd_2.cs_u = &cs_u;
+    data_v_cmd_2.cs_u_r = &cs_u_r;
+    data_v_cmd_2.cs_v_cmd_2 = &cs_v_cmd_2;
+    data_v_cmd_2.timer_init = timer_init;
+    data_v_cmd_2.cs_end = &cs_end;
+
+    pthread_t t_new_gen_u;
+    pthread_t t_gen_torque;
+    pthread_t t_v_cmd_1;
+    pthread_t t_v_cmd_2;
+
+    if(create_threads(&t_new_gen_u, new_gen_u, &data_gen_u, SCHED_FIFO, PRIO_NEW_GEN_U) != 0){
+        return 1;
+    }
+    if(create_threads(&t_gen_torque, gen_torque, &data_torque, SCHED_FIFO, PRIO_GEN_TORQUE) != 0){
+        return 1;
+    }
+    if(create_threads(&t_v_cmd_1, gen_v_cmd_1, &data_v_cmd_1, SCHED_FIFO, PRIO_V_CMD) != 0){
+        return 1;
+    }
+    if(create_threads(&t_v_cmd_2, gen_v_cmd_2, &data_v_cmd_2, SCHED_FIFO, PRIO_V_CMD) != 0){
         return 1;
     }
 
-    pthread_join(t_logger, &return_logger);
-    pthread_join(t_display, &return_display);
+    void *return_new_gen_u;
+    void *return_gen_torque;
+    void *return_v_cmd_1;
+    void *return_v_cmd_2;
 
-    int result_sim = (int)(intptr_t)return_sim;
-    int result_gen_u = (int)(intptr_t)return_gen_u;
-    int result_sampling = (int)(intptr_t)return_sampling;
-    int result_logger = (int)(intptr_t)return_logger;
-    int result_display = (int)(intptr_t)return_display;
+    pthread_join(t_new_gen_u, &return_new_gen_u);
+    pthread_join(t_gen_torque, &return_gen_torque);
+    pthread_join(t_v_cmd_1, &return_v_cmd_1);
+    pthread_join(t_v_cmd_2, &return_v_cmd_2);
 
-    if(result_sim != 0){
-        fprintf(stderr, "Simulator return error %d\n", result_sim);
+    int result_new_gen_u = (int)(intptr_t)return_new_gen_u;
+    int result_gen_torque = (int)(intptr_t)return_gen_torque;
+    int result_v_cmd_1 = (int)(intptr_t)return_v_cmd_1;
+    int result_v_cmd_2 = (int)(intptr_t)return_v_cmd_2;
+
+    if(result_new_gen_u != 0){
+        fprintf(stderr, "new_gen_u return error %d\n", result_new_gen_u);
         return 1;
     }
-    if(result_gen_u != 0){
-        fprintf(stderr, "Generate u return error %d\n", result_gen_u);
+    if(result_gen_torque != 0){
+        fprintf(stderr, "gen_torque return error %d\n", result_gen_torque);
         return 1;
     }
-    if(result_sampling != 0){
-        fprintf(stderr, "Sampling return error %d\n", result_sampling);
+    if(result_v_cmd_1 != 0){
+        fprintf(stderr, "gen_v_cmd_1 return error %d\n", result_v_cmd_1);
         return 1;
     }
-    if(result_logger != 0){
-        fprintf(stderr, "Logger return error %d\n", result_logger);
-        return 1;
-    }
-    if(result_display != 0){
-        fprintf(stderr, "Display return error %d\n", result_display);
+    if(result_v_cmd_2 != 0){
+        fprintf(stderr, "gen_v_cmd_2 return error %d\n", result_v_cmd_2);
         return 1;
     }
 
-    sem_destroy(&data_main.can_save);
-    sem_destroy(&data_main.can_send);
-    sem_destroy(&data_main.sem_buffer);
-    sem_destroy(&data_main.sem_end);
-    sem_destroy(&data_main.sem_variable_u);
-    sem_destroy(&data_main.sem_variable_y);
+    sem_destroy(&cs_u.sem_variable_u);
+    sem_destroy(&cs_torque.sem_torque);
+    sem_destroy(&cs_v_cmd_1.sem_v_cmd_1);
+    sem_destroy(&cs_v_cmd_2.sem_v_cmd_2);
+    sem_destroy(&cs_u_r.sem_u_r);
+    sem_destroy(&cs_end.sem_end);
 
     return 0;
 }

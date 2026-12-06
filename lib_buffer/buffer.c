@@ -15,9 +15,9 @@ int buffer_count(const Buffer *b){
     return count;
 }
 
-int buffer_append(struct log_record item, Buffer *b){
+int buffer_append(struct log_record *item, Buffer *b){
     if(buffer_count(b) >= (BUFFER_SIZE - 1)) return -1;
-    b->buf[b->in] = item;
+    b->buf[b->in] = *item;
     b->in = ((b->in) + 1) % BUFFER_SIZE;
     return 0;
 }

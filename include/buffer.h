@@ -19,7 +19,7 @@ typedef struct{
 
 extern void buffer_init(Buffer *b);
 extern int buffer_count(const Buffer *b);
-extern int buffer_append(struct log_record item, Buffer *b);
+extern int buffer_append(struct log_record *item, Buffer *b);
 extern int buffer_take(struct log_record *item, Buffer *b);
 
 #endif

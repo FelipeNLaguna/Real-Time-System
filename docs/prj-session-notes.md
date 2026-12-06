@@ -90,6 +90,44 @@ herdadas do lab 7: liberação síncrona (t0 no futuro) não feita; medição co
 
 ## Estado
 
+- 06/12: **PRJ-01b código completo**: `f_u.c`, (c) `gen_torque` (F⁻¹ antes do
+  laço), (a) `new_gen_u` (u local, Euler `T_DYN_S`, log 200 amostras → CSV após
+  o laço), `main` (4 threads, 90/80/70/70), Makefiles. Build limpo exceto
+  warnings herdados `time_v_cmd_*`. Não rodei (sem root: EPERM no
+  pthread_create). Simulação discreta minha (PI a 2 ms, Euler 1 ms): pico
+  ≈ 1,165 em ~18 ms, assenta 2 % em ~54 ms — o atraso de amostragem aumenta o
+  sobressinal vs. 13,5 % contínuo. Falta: ele rodar com sudo (u_r=[1,0] e
+  [0,1]), responder a pergunta do regime permanente e as de verificação
+  (por que F⁻¹ fora do laço; por que (a) não relê u do cs_u), commit.
+
+- 05/12: **(d) e (e) aprovadas** (`gen_v_cmd_1.c`, `gen_v_cmd_2.c`): PI com
+  `T_PI_S = T_PI_NS / BILLION` (0,002 s), I(k−1) (Euler p/ frente — escolha a
+  registrar no prj-concepts), `fu` (= matriz F) `static const` no header.
+  Erros corrigidos no caminho: corpo colado fora da função, nomes não
+  renomeados, integral sem T, depois T em ns (10⁹×), (e) integrando erro da (d),
+  definição global no header (multiple definition). Abertos (não bloq.):
+  perror idênticos, `clock_gettime` sem uso (warning), `cs_end` mantido → main
+  tem que inicializar. Pendente: pergunta do regime permanente (e=0, v_cmd=0 →
+  I→0); Makefiles depois das 4 funções. Próximo: (a) ou (c).
+
+- 02/12 (decisões da tabela): uma struct por seção crítica + uma por tarefa.
+  τ: (c)→(a). u: (a)→(b,c,d,e). **v_cmd separado em dois recursos** (linear:
+  (d)→(c); angular: (e)→(c)), (c) monta o vetor localmente, pegando um semáforo
+  por vez (sem aninhar → sem deadlock, B menor). u_r: (h)→(d,e) (no PRJ-01 o
+  `main`, constante). Valores iniciais: u = τ = v_cmd = 0, u_r = degrau do
+  teste; x(0) = [0 1 0] é do robô (PRJ-02), x_r(0) = (5/π, 0, 0) — ele tinha
+  confundido com [1, 0, 0].
+
+- 02/12: aluno preparou `docs/prj-concepts.md` (01/12) — modelo, F⁻¹ (det ≈ 511,51),
+  polos + zero (sobressinal 13,5 %), estratégia A de medição (vetores locais,
+  `CLOCK_THREAD_CPUTIME_ID` p/ computação), prioridades (a) > (c) > (d) = (e),
+  bug do `derivate.c`. **PRJ-01 detalhado e emitido** (branch `project`):
+  tabela de variáveis compartilhadas antes de codar; `v_cmd` ≠ u₁; f(u)/F⁻¹ em
+  `lib_calculus`; 4 `.c` novos; `main` cria só as 4 threads; validação = dinâmica
+  guarda u das ~200 primeiras ativações e imprime CSV depois do laço
+  (`sudo ./main velocity > velocity.csv`). Aceite: u₁ pico ≈ 1,135 em ~22 ms,
+  assenta ~60 ms; u₂ ≈ 0 (e o simétrico com u_r = [0, 1]).
+
 - 23/11: enunciado explicado; **PRJ-01 emitido**. Perguntas pendentes dele:
   (1) f(u) e F lidos da eq. (2) — conferir antes de codar (leitura do PDF:
   provavelmente f(u) = [0,00431·u2²; 0,18510·u1·u2]? **não afirmar**, deixar

@@ -1,5 +1,5 @@
 LIB_EST=librobo.a
-OBJS_LIB= derivate.o next_x.o result_y.o
+OBJS_LIB= derivate.o next_x.o result_y.o inv_matrix.o f_u.o
 
 FLAGS= -O2 -Wall -MMD
 INCLUDE= -I. -I../include
