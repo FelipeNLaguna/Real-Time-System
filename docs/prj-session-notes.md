@@ -90,6 +90,17 @@ herdadas do lab 7: liberação síncrona (t0 no futuro) não feita; medição co
 
 ## Estado
 
+- 06/12: **relatório:** o esboço e o handoff estão em `docs/prj-report-outline.md`. Um
+  Claude no PC do lab termina o relatório a partir dele, sem mexer no código.
+
+- 06/12 (noite): **projeto validado no PC do lab.** Com `taskset -c 0`, o erro de posição
+  depois de 5 s é 0,173 m (máx) e 0,122 m (médio), igual à simulação. Zero deadlines
+  perdidos sem e com hackbench. C máx ≤ 5 µs, U = 0,008, e a RTA dá ok em todas as tarefas.
+  Com todos os cores, também 0 deadlines perdidos, mas o erro foi de 1,71 m (atraso de
+  pipeline, ver prj-tickets PRJ-03). Ponto aberto: um pico de latência de ~570 µs nas
+  tarefas de 1 ms (J médio de 4 µs), a investigar (kernel PREEMPT_RT? primeira ativação?).
+  Falta: commit, relatório, apresentação.
+
 - 06/12 (tarde): **exceção ao combinado**. O aluno pediu e confirmou que o Claude
   escrevesse o resto do projeto (PRJ-01b a PRJ-06) no estilo dele, documentando cada
   ticket. **Tudo está em `docs/prj-tickets.md`.** Código completo: 9 tarefas RT + logger e
