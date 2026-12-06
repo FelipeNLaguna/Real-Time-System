@@ -220,8 +220,20 @@ e de uma ativação da (g) e o α da seguinte. A versão anterior do header tinh
 - **A troca em t = 10 s é a manobra mais sensível.** Nos testes sem RT (SCHED_OTHER, ordem
   das threads aleatória), 2 de 3 execuções fizeram uma volta extra antes de recuperar. Com
   `taskset -c 0` e na simulação (ordem fixa), o erro máximo depois de 5 s ficou em
-  0,18 m. Com SCHED_FIFO, a ordem é a das prioridades, então o esperado é o caso bom.
-  **Confira isso nos gráficos do PC do lab.**
+  0,18 m.
+- **Confirmado no PC do lab (06/12):** com SCHED_FIFO em **todos os cores**, não houve
+  nenhum deadline perdido, mas o erro foi de 1,71 m (máximo) e 0,58 m (médio). **A causa é
+  o paralelismo.** As tarefas de 10 ms acordam todas em t0 + k·10 ms. Num core só, a
+  prioridade as executa em ordem, (b) → (f) → (g) → (h), e cada uma lê o valor que a
+  anterior **acabou** de escrever. Em cores diferentes, elas rodam ao mesmo tempo, e cada
+  uma lê o valor do período **anterior**. Isso soma ~20 ms de atraso entre medir x e
+  calcular u_r.
+  - Na simulação com esse atraso ("pipeline"), o erro máximo é **1,74 m**, igual ao
+    medido. Sem ele, é 0,17 m.
+  - Conclusão para o relatório: **a prioridade só garante a precedência num core.** Em
+    multicore, o SCHED_FIFO ordena por core, e a ordem implícita do fluxo de dados se
+    perde. Por isso o caso de 1 core (`taskset -c 0`) é o que vale para o gráfico do item
+    4 e para a RTA.
 
 ---
 

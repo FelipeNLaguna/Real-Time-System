@@ -34,9 +34,10 @@ take_ps() {
 run() {
     local prefix="$1"
     take_ps "${prefix}_ps.txt" &
+    local ps_pid=$!
     sudo $PIN ./main "$prefix" > "${prefix}_display.txt"
     echo "$prefix: exit=$?"
-    wait
+    wait $ps_pid   # only the ps: a plain "wait" would also wait for the hackbench loop
     sudo chown "$USER" "${prefix}"_*.dat "${prefix}_display.txt"
 }
 
