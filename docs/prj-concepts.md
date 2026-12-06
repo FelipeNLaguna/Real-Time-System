@@ -73,8 +73,8 @@ Enunciado: [`prj.pdf`](prj.pdf). Estado e roadmap: [`prj-session-notes.md`](prj-
   - **Movimento: `T = 2π / 0,2π = 10 s`**, que é o tempo de uma volta no círculo.
 - Velocidade na trajetória: `v = 2πR/T = 2π·(5/π)/10 = 1 m/s`.
 - O raio `5/π` foi escolhido para que **uma volta dure 10 s** (o sentido inverte em t = 10 s,
-  formando o 8) e para que **v = 1 m/s**: `R = v·T/(2π) = 5/π ≈ 1,59 m`.
-  É o mesmo 8 do lab 7.
+  e o robô volta pelo **mesmo círculo no sentido contrário**, não é um 8 — corrigido em
+  06/12, ver `prj-tickets.md`) e para que **v = 1 m/s**: `R = v·T/(2π) = 5/π ≈ 1,59 m`.
 - Com o robô sobre a trajetória, espera-se `u_r1 ≈ 1 m/s`. Serve para conferir o resultado.
 - `x(0) = [0 1 0]ᵀ`, mas a referência começa em `(5/π, 0) ≈ (1,59; 0)`. O robô **começa fora da
   trajetória**, e o controle de pose precisa levá-lo até ela.

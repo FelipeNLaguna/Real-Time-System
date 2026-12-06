@@ -4,7 +4,7 @@ void buffer_init(Buffer *b){
     b->in = 0;
     b->out = 0;
 }
-// return the free slots the buffer has
+// return how many items are stored in the buffer
 int buffer_count(const Buffer *b){
     int count;
     count = (b->in) - (b->out);

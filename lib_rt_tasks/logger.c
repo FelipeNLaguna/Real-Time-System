@@ -5,165 +5,135 @@
 #include <inttypes.h>
 #include "rt_tasks.h"
 
-void *logger (void * data_tasks){
+// Open <file_name><suffix> for writing. Returns NULL on error.
+static FILE *open_log_file(const char *file_name, const char *suffix){
+    char name[128];
+    int len_name;
+    len_name = snprintf(name, sizeof(name), "%s%s", file_name, suffix);
+    if((len_name < 0) || (len_name >= (int)sizeof(name))){
+        fprintf(stderr, "logger: The file name is too long\n");
+        return NULL;
+    }
+    FILE *file = fopen(name, "w");
+    if(file == NULL){
+        perror("logger: fopen");
+    }
+    return file;
+}
 
-    struct data_tasks* data_logger = (struct data_tasks*)data_tasks;
+// (j) Logger (not real time): takes the records from the queue and writes them to disk.
+// It also keeps the last values for the display.
+// It stops when it is woken up and the queue is empty: main does one extra
+// sem_post(can_save) after all real-time tasks finished.
+void *logger(void *data_t_logger){
+
+    Logger *data_logger = (Logger *)data_t_logger;
     int return_log = 0;
-    char sim_name_file[64];
-    int len_sim_name_file;
-    len_sim_name_file = snprintf(sim_name_file, sizeof(sim_name_file), "%s%s", data_logger->file_name, "_sim.dat");
-    if((len_sim_name_file < 0 ) || (len_sim_name_file >= sizeof(sim_name_file))){
-        fprintf(stderr, "logger: The file name is too long\n");
-        return_log = 1;
-        return (void *)(intptr_t) return_log;
+    struct log_record log_item;
+    int ret_take;
+
+    FILE *y_file = open_log_file(data_logger->file_name, "_y.dat");
+    if(y_file == NULL){
+        return (void *)(intptr_t)1;
     }
-    FILE * sim_file = fopen(sim_name_file, "w");
-    if(sim_file == NULL){
-        perror("logger: fopen");
-        return_log = 1;
-        return (void *)(intptr_t) return_log;
+    FILE *x_r_file = open_log_file(data_logger->file_name, "_x_r.dat");
+    if(x_r_file == NULL){
+        fclose(y_file);
+        return (void *)(intptr_t)1;
     }
 
-    FILE* sampling_file;
-    char sampling_name_file[64];
-    int len_sampling_name_file;
-    len_sampling_name_file = snprintf(sampling_name_file, sizeof(sampling_name_file), "%s%s", data_logger->file_name, "_sampling.dat");
-    if((len_sampling_name_file < 0 ) || (len_sampling_name_file >= sizeof(sampling_name_file))){
-        fprintf(stderr, "logger: The file name is too long\n");
-        return_log = 1;
-        return (void *)(intptr_t) return_log;
-    }
-    
-    sampling_file = fopen(sampling_name_file, "w");
-    if(sampling_file == NULL){
-        perror("logger: fopen");
-        return_log = 1;
-        return (void *)(intptr_t) return_log;
-    }
+    while(1){
 
-    FILE* u_file;
-    char gen_u_name_file[64];
-    int len_gen_u_name_file;
-    len_gen_u_name_file = snprintf(gen_u_name_file, sizeof(gen_u_name_file), "%s%s", data_logger->file_name, "_u.dat");
-    if((len_gen_u_name_file < 0) || (len_gen_u_name_file >= sizeof(gen_u_name_file))){
-        fprintf(stderr, "logger: The file name is too long\n");
-        return_log = 1;
-        return (void *)(intptr_t) return_log;
-    }
-    
-    u_file = fopen(gen_u_name_file, "w");
-    if(u_file == NULL){
-        perror("logger: fopen");
-        return_log = 1;
-        return (void *)(intptr_t) return_log;
-    }
-
-    double y_log[3];
-    double u_log[2];
-    int64_t time_log_us;
-    char thread_name;
-    int ret_wait_save;
-    int ret_wait_buf;
-    int ret_wait_end;
-    int num_threads_finished = 0;
-
-    while((num_threads_finished < 3) || (buffer_count(&data_logger->buf))){
-        
 // *********************************************Critical***********************************************
-        
-        while(((ret_wait_save = sem_wait(&data_logger->can_save)) == -1) && errno == EINTR){
-            // try again after EINTR
-        }
-        if(ret_wait_save == -1){
+        if(sem_wait_retry(&data_logger->cs_buffer->can_save) == -1){
             perror("logger: sem_wait can_save");
             return_log = 1;
-            return (void *)(intptr_t) return_log;
+            break;
         }
-        
-        while(((ret_wait_buf = sem_wait(&data_logger->sem_buffer)) == -1) && errno == EINTR){
-            // try again after EINTR
-        }
-        if(ret_wait_buf == -1){
+        if(sem_wait_retry(&data_logger->cs_buffer->sem_buffer) == -1){
             perror("logger: sem_wait sem_buffer");
             return_log = 1;
-            return (void *)(intptr_t) return_log;
+            break;
         }
+        ret_take = buffer_take(&log_item, &data_logger->cs_buffer->buf);
+        if(sem_post(&data_logger->cs_buffer->sem_buffer) < 0){
+            perror("logger: sem_post sem_buffer");
+            return_log = 1;
+            break;
+        }
+        if(ret_take < 0){ // empty queue after the extra post of main: the end
+            break;
+        }
+        if(sem_post(&data_logger->cs_buffer->can_send) < 0){
+            perror("logger: sem_post can_send");
+            return_log = 1;
+            break;
+        }
+// *****************************************************************************************************
 
-        if(buffer_take(&data_logger->log_thread, &data_logger->buf) < 0){
-            if(sem_post(&data_logger->sem_buffer) < 0){
-                perror("logger: sem_post sem_buffer");
+        switch(log_item.process_name){
+            case TASK_KIN:
+                fprintf(y_file, "%"PRId64"\t%g\t%g\t%g\t%g\t%g\n", log_item.time_us,
+                        log_item.y[0], log_item.y[1], log_item.y[2], log_item.u[0], log_item.u[1]);
+                break;
+            case TASK_X_R:
+                fprintf(x_r_file, "%"PRId64"\t%g\t%g\t%g\n", log_item.time_us,
+                        log_item.y[0], log_item.y[1], log_item.y[2]);
+                break;
+            default:
+                fprintf(stderr, "logger: received an invalid process\n");
                 return_log = 1;
-                return (void *)(intptr_t) return_log;
-            }
+                break;
+        }
+        if(return_log != 0){
             break;
         }
 
-        u_log[0] = data_logger->log_thread.u[0];
-        u_log[1] = data_logger->log_thread.u[1];
-        y_log[0] = data_logger->log_thread.y[0];
-        y_log[1] = data_logger->log_thread.y[1];
-        y_log[2] = data_logger->log_thread.y[2];
-        time_log_us = data_logger->log_thread.time_us;
-        thread_name = data_logger->log_thread.process_name;
-        
-
-        if(sem_post(&data_logger->sem_buffer) < 0){
-            perror("logger: sem_post sem_buffer");
+// *********************************************Critical***********************************************
+        if(sem_wait_retry(&data_logger->cs_display->sem_display) == -1){
+            perror("logger: sem_wait sem_display");
             return_log = 1;
-            return (void *)(intptr_t) return_log;
+            break;
         }
-        if(sem_post(&data_logger->can_send) < 0){
-            perror("logger: sem_post can_send");
-            return_log = 1;
-            return (void *)(intptr_t) return_log;
-        }
-        
-// *****************************************************************************************************
-             
-        switch(thread_name){
-            case TASK_SIM:
-                fprintf(sim_file, "%"PRId64"\t", time_log_us);
-                fprintf(sim_file, "%g\t%g\t%g\n", y_log[0], y_log[1], y_log[2]);
-                break;
-            case TASK_SAMPLING:
-                fprintf(sampling_file, "%"PRId64"\t", time_log_us);
-                fprintf(sampling_file, "%g\t%g\t%g\n", y_log[0], y_log[1], y_log[2]);
-                break;
-
-            case TASK_GEN_U:
-                fprintf(u_file, "%"PRId64"\t", time_log_us);
-                fprintf(u_file, "%g\t%g\n", u_log[0], u_log[1]);
-                break;
-
-            default:
-                fprintf(stderr, "logger receive a invalid process\n");
-                return_log = 1;
-                return (void *)(intptr_t) return_log;
+        data_logger->cs_display->time_us = log_item.time_us;
+        for(int i = 0; i < 3; i++){
+            if(log_item.process_name == TASK_KIN){
+                data_logger->cs_display->y[i] = log_item.y[i];
             }
-    
-// ***********************************Critical********************************************************
-        while(((ret_wait_end = sem_wait(&data_logger->sem_end)) == -1) && errno == EINTR){
-                // try again after EINTR
+            else{
+                data_logger->cs_display->x_r[i] = log_item.y[i];
+            }
         }
-        if(ret_wait_end == -1){
-            perror("logger: sem_wait sem_end");
+        if(sem_post(&data_logger->cs_display->sem_display) < 0){
+            perror("logger: sem_post sem_display");
             return_log = 1;
-            return (void *)(intptr_t) return_log;
+            break;
         }
-
-        num_threads_finished = data_logger->num_threads_finished;
-
-        if(sem_post(&data_logger->sem_end) < 0){
-            perror("logger: sem_post sem_end");
-            return_log = 1;
-            return (void *)(intptr_t) return_log;
-        }
-// ************************************************************************************************************    
-
+// *****************************************************************************************************
     }
-    
-    fclose(sim_file);
-    fclose(sampling_file);
-    fclose(u_file);
-    return (void*)(intptr_t) return_log;   
+
+// *********************************************Critical***********************************************
+    // tell the display that there is nothing more to show
+    if(sem_wait_retry(&data_logger->cs_display->sem_display) == -1){
+        perror("logger: sem_wait sem_display");
+        return_log = 1;
+    }
+    else{
+        data_logger->cs_display->logger_finished = 1;
+        if(sem_post(&data_logger->cs_display->sem_display) < 0){
+            perror("logger: sem_post sem_display");
+            return_log = 1;
+        }
+    }
+// *****************************************************************************************************
+
+    if(fclose(y_file) == EOF){
+        perror("logger: fclose y");
+        return_log = 1;
+    }
+    if(fclose(x_r_file) == EOF){
+        perror("logger: fclose x_r");
+        return_log = 1;
+    }
+    return (void *)(intptr_t)return_log;
 }

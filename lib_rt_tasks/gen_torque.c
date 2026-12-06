@@ -1,12 +1,14 @@
-#include "rt_tasks.h"
-#include "calculus.h"
 #include <errno.h>
 #include <stdio.h>
 #include <string.h>
+#include "rt_tasks.h"
+#include "calculus.h"
 
+// (c) Feedback linearization, eq. (4): tau = F^-1 (v - f(u)). Period: 1 ms.
 void *gen_torque(void *data_t_torque){
     Torque *data_torque = (Torque *)data_t_torque;
 
+    // F is constant, so F^-1 is computed only once, before the loop
     double f_inv[2][2];
     if(inv_matrix(f_inv, F_MAT) != 0){
         fprintf(stderr, "gen_torque: F matrix is singular\n");
@@ -16,25 +18,33 @@ void *gen_torque(void *data_t_torque){
     struct timespec next_activation;
     next_activation.tv_sec = data_torque->timer_init.tv_sec;
     next_activation.tv_nsec = data_torque->timer_init.tv_nsec;
-
     int64_t time_init = timespec_to_ns(data_torque->timer_init);
     int64_t next_activation_ns = time_init;
+    struct timespec start_mono;
+    struct timespec start_cpu;
+    int ret_clk_n;
 
     double u[2];
     double v[2];
     double f_val[2];
     double diff[2];
     double tau[2];
-    int ret_wait;
-    int ret_clk_n;
 
-    while(next_activation_ns - time_init < DURATION_NS){
+    /* Wait for synchronous release at t0 */
+    ret_clk_n = sleep_until(&next_activation);
+    if(ret_clk_n != 0){
+        fprintf(stderr, "gen_torque: initial clock_nanosleep: %s\n", strerror(ret_clk_n));
+        return (void *)(intptr_t)1;
+    }
 
-        /* Read u */
-        while(((ret_wait = sem_wait(&data_torque->cs_u->sem_variable_u)) == -1) && errno == EINTR){
-            // try again after EINTR
+    while((next_activation_ns - time_init) < DURATION_NS){
+        if(timing_start(&start_mono, &start_cpu) == -1){
+            perror("gen_torque: clock_gettime");
+            return (void *)(intptr_t)1;
         }
-        if(ret_wait == -1){
+
+//***************************Critical************************************************
+        if(sem_wait_retry(&data_torque->cs_u->sem_variable_u) == -1){
             perror("gen_torque: sem_wait cs_u");
             return (void *)(intptr_t)1;
         }
@@ -44,12 +54,10 @@ void *gen_torque(void *data_t_torque){
             perror("gen_torque: sem_post cs_u");
             return (void *)(intptr_t)1;
         }
+//*********************************************************************************
 
-        /* Read v_cmd_1 */
-        while(((ret_wait = sem_wait(&data_torque->cs_v_cmd_1->sem_v_cmd_1)) == -1) && errno == EINTR){
-            // try again after EINTR
-        }
-        if(ret_wait == -1){
+//***************************Critical************************************************
+        if(sem_wait_retry(&data_torque->cs_v_cmd_1->sem_v_cmd_1) == -1){
             perror("gen_torque: sem_wait cs_v_cmd_1");
             return (void *)(intptr_t)1;
         }
@@ -58,12 +66,10 @@ void *gen_torque(void *data_t_torque){
             perror("gen_torque: sem_post cs_v_cmd_1");
             return (void *)(intptr_t)1;
         }
+//*********************************************************************************
 
-        /* Read v_cmd_2 */
-        while(((ret_wait = sem_wait(&data_torque->cs_v_cmd_2->sem_v_cmd_2)) == -1) && errno == EINTR){
-            // try again after EINTR
-        }
-        if(ret_wait == -1){
+//***************************Critical************************************************
+        if(sem_wait_retry(&data_torque->cs_v_cmd_2->sem_v_cmd_2) == -1){
             perror("gen_torque: sem_wait cs_v_cmd_2");
             return (void *)(intptr_t)1;
         }
@@ -72,20 +78,17 @@ void *gen_torque(void *data_t_torque){
             perror("gen_torque: sem_post cs_v_cmd_2");
             return (void *)(intptr_t)1;
         }
+//*********************************************************************************
 
         /* tau = F^-1 * (v - f(u)) */
         f_u(u, f_val);
         diff[0] = v[0] - f_val[0];
         diff[1] = v[1] - f_val[1];
-
         tau[0] = f_inv[0][0] * diff[0] + f_inv[0][1] * diff[1];
         tau[1] = f_inv[1][0] * diff[0] + f_inv[1][1] * diff[1];
 
-        /* Write torque */
-        while(((ret_wait = sem_wait(&data_torque->cs_torque->sem_torque)) == -1) && errno == EINTR){
-            // try again after EINTR
-        }
-        if(ret_wait == -1){
+//***************************Critical************************************************
+        if(sem_wait_retry(&data_torque->cs_torque->sem_torque) == -1){
             perror("gen_torque: sem_wait cs_torque");
             return (void *)(intptr_t)1;
         }
@@ -95,32 +98,26 @@ void *gen_torque(void *data_t_torque){
             perror("gen_torque: sem_post cs_torque");
             return (void *)(intptr_t)1;
         }
+//*********************************************************************************
+
+        if(timing_stop(&data_torque->timing, next_activation_ns, &start_mono, &start_cpu) == -1){
+            perror("gen_torque: clock_gettime");
+            return (void *)(intptr_t)1;
+        }
 
         timespec_add_ns(&next_activation, T_TORQUE_NS);
         next_activation_ns = timespec_to_ns(next_activation);
 
-        ret_clk_n = clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &next_activation, NULL);
-        while(ret_clk_n == EINTR){
-            ret_clk_n = clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &next_activation, NULL);
-        }
-        if(ret_clk_n > 0){
+        ret_clk_n = sleep_until(&next_activation);
+        if(ret_clk_n != 0){
             fprintf(stderr, "gen_torque: clock_nanosleep: %s\n", strerror(ret_clk_n));
             return (void *)(intptr_t)1;
         }
     }
 
-    while(((ret_wait = sem_wait(&data_torque->cs_end->sem_end)) == -1) && errno == EINTR){
-        // try again after EINTR
-    }
-    if(ret_wait == -1){
-        perror("gen_torque: sem_wait cs_end");
+    if(finish_task(data_torque->cs_end) == -1){
+        perror("gen_torque: sem_end");
         return (void *)(intptr_t)1;
     }
-    data_torque->cs_end->num_threads_finished++;
-    if(sem_post(&data_torque->cs_end->sem_end) < 0){
-        perror("gen_torque: sem_post cs_end");
-        return (void *)(intptr_t)1;
-    }
-
     return (void *)(intptr_t)0;
 }

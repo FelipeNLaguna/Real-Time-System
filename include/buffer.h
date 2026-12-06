@@ -2,7 +2,11 @@
 #define BUFFER_H
 #include <stdint.h>
 
-#define BUFFER_SIZE 1170 // (73 registers/s) * 16s 
+// Arrival rate: (b) 100 records/s + (i) 20 records/s = 120 records/s.
+// 120 records/s * 20 s = 2400 records. With 2500 slots the whole run fits,
+// so a real-time task never waits for a free slot, even if the logger
+// does not run at all (for example, with one core and hackbench).
+#define BUFFER_SIZE 2500
 
 struct log_record {
     int64_t time_us;
@@ -14,7 +18,7 @@ struct log_record {
 typedef struct{
     int in;
     int out;
-    struct log_record buf[BUFFER_SIZE]; 
+    struct log_record buf[BUFFER_SIZE];
 } Buffer;
 
 extern void buffer_init(Buffer *b);

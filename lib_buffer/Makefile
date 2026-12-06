@@ -15,6 +15,8 @@ $(LIB_EST) : $(OBJS_LIB)
 %.o : %.c
 	$(CC) $(CFLAGS) -c -o $@ $< 
 
+-include $(OBJS_LIB:.o=.d)
+
 clean: 
 	rm -f *~ *.bak *.o *.d
 

@@ -90,6 +90,17 @@ herdadas do lab 7: liberação síncrona (t0 no futuro) não feita; medição co
 
 ## Estado
 
+- 06/12 (tarde): **exceção ao combinado**. O aluno pediu e confirmou que o Claude
+  escrevesse o resto do projeto (PRJ-01b a PRJ-06) no estilo dele, documentando cada
+  ticket. **Tudo está em `docs/prj-tickets.md`.** Código completo: 9 tarefas RT + logger e
+  display, `rt_utils.c`/`timing.c`, `wrap_angle`, `derivate.c` corrigido, `result_y.c` e as
+  tarefas do lab 7 removidos, `Makefile` na raiz, `lab/plot_project.py` (itens 4, 5 e 7),
+  `lab/run_experiments.sh` (itens 5 e 6). Build limpo com `-Wextra`. Testado aqui só sem
+  RT (sem root): exit 0, 0 deadlines perdidos. Com 1 core, o erro de posição depois de 5 s
+  fica em ≤ 0,18 m. **Falta:** ele rodar `./run_experiments.sh` e `./run_experiments.sh 0`
+  no PC do lab, conferir os gráficos (principalmente a troca em t = 10 s), commitar,
+  escrever o relatório (checklist do PRJ-07) e estudar as "perguntas prováveis".
+
 - 06/12: **PRJ-01b código completo**: `f_u.c`, (c) `gen_torque` (F⁻¹ antes do
   laço), (a) `new_gen_u` (u local, Euler `T_DYN_S`, log 200 amostras → CSV após
   o laço), `main` (4 threads, 90/80/70/70), Makefiles. Build limpo exceto
