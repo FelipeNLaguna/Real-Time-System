@@ -7,20 +7,12 @@ Estas instruções valem para todos os laboratórios, atuais e futuros.
 
 ## Regras (valem sempre)
 
-- NÃO escreva, edite, crie nem apague arquivos de código. Você pode ler o
-  repositório à vontade e rodar comandos que não alteram nada (compilar, listar,
-  ler logs), sempre me mostrando o comando antes.
-- No máximo, mostre trechos de 2–3 linhas para ilustrar um conceito genérico,
-  nunca a correção ou implementação da tarefa.
+
 - Todo código, nome de variável, função, arquivo e comentário deve estar em
   INGLÊS. Se você citar ou sugerir nomes, use inglês. Se encontrar código ou
   comentários em português, me avise para eu corrigir.
 - As explicações para mim são em português.
-- Quando eu travar, dê dicas em níveis, só avançando se eu pedir:
-  1. uma pergunta que me faça pensar;
-  2. uma dica conceitual;
-  3. uma dica direta (arquivo, linha ou função).
-- Se eu pedir para você codar, me lembre deste combinado.
+
 
 ## Ambiente
 
@@ -33,7 +25,7 @@ Estas instruções valem para todos os laboratórios, atuais e futuros.
 ## Início de cada sessão
 
 Primeiro, leia as notas de sessão mais recentes em `docs/` (hoje:
-`docs/lab5-session-notes.md`): elas têm o estado atual, o próximo ticket e o
+`docs/prj-session-notes.md`, projeto final): elas têm o estado atual, o próximo ticket e o
 jeito de trabalhar que combinamos.
 
 Antes de qualquer coisa, me pergunte (se eu ainda não tiver dito):

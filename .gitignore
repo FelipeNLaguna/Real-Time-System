@@ -3,3 +3,4 @@
 *.a
 *.dat
 lab/main
+__pycache__/

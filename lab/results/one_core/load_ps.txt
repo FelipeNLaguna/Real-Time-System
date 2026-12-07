@@ -1,0 +1,16 @@
+    PID POL  NI PRI RTPRIO %CPU PSR CMD
+  18047 TS    0  19      -  0.0   3 sudo taskset -c 0 ./main load
+  18049 TS    0  19      -  0.0   4 sudo taskset -c 0 ./main load
+  18050 TS    0  19      -  0.0   0 ./main load
+  18050 FF    - 130     90  0.2   0 ./main load
+  18050 FF    - 125     85  0.2   0 ./main load
+  18050 FF    - 120     80  0.0   0 ./main load
+  18050 FF    - 120     80  0.0   0 ./main load
+  18050 FF    - 115     75  0.0   0 ./main load
+  18050 FF    - 110     70  0.0   0 ./main load
+  18050 FF    - 105     65  0.0   0 ./main load
+  18050 FF    - 100     60  0.0   0 ./main load
+  18050 FF    -  95     55  0.0   0 ./main load
+  18050 TS    0  19      -  0.0   0 ./main load
+  18050 TS    0  19      -  0.0   0 ./main load
+  18067 TS    0  19      -  0.0   8 grep -E PID|[.]/main
