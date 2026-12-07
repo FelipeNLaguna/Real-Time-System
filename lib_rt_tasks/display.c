@@ -4,9 +4,6 @@
 #include <inttypes.h>
 #include "rt_tasks.h"
 
-// (j) Display (not real time): every 200 ms shows the time, the pose of the
-// robot y = [x_c y_c theta] and the reference x_r. It reads only the values kept
-// by the logger, so it never waits for a semaphore of a real-time task.
 void *display(void *data_t_display){
 
     Display *data_display = (Display *)data_t_display;
