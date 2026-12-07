@@ -7,14 +7,10 @@
 #include <pthread.h>
 #include <sched.h>
 #include "buffer.h"
-
-// ************************************ Time ***************************************
 #define BILLION 1000000000
 #define DURATION_NS 20000000000LL   // 20 s of simulation
 #define START_OFFSET_NS 500000000L  // t0 = now + 500 ms (synchronous release)
 #define CHANGE_REF_NS 10000000000LL // the reference changes direction at t = 10 s
-
-// Periods of each task (letters follow the project statement)
 #define T_DYN_NS     1000000   // (a) dynamics
 #define T_KIN_NS     10000000  // (b) kinematics
 #define T_TORQUE_NS  1000000   // (c) linearization
@@ -24,8 +20,6 @@
 #define T_U_R_NS     10000000  // (h) pose controller
 #define T_X_R_NS     50000000  // (i) reference
 #define T_DISPLAY_NS 200000000 // (j) display (not real time)
-
-// ********************************* Priorities ************************************
 // Rate Monotonic: 1 ms > 2 ms > 10 ms > 50 ms.
 // Ties are broken by the data flow: (a) -> (c) and (b) -> (f) -> (g) -> (h).
 #define PRIO_DYN     90 // (a)
@@ -36,15 +30,7 @@
 #define PRIO_POLAR   65 // (g)
 #define PRIO_U_R     60 // (h)
 #define PRIO_X_R     55 // (i)
-
 #define NUM_RT_TASKS 9
-
-// ********************** Priority ceilings (ICPP) ***********************************
-// Immediate Ceiling Priority Protocol: the ceiling of a semaphore is the highest
-// priority among the tasks that use it. A task that enters the critical section is
-// raised to the ceiling, so no other user of the same semaphore can preempt it
-// there. With one core this bounds the blocking to one critical section; with
-// several cores the semaphore is still what guarantees the mutual exclusion.
 #define CEIL_U       PRIO_DYN     // (a), (b), (c), (d), (e)
 #define CEIL_TORQUE  PRIO_DYN     // (a), (c)
 #define CEIL_V_CMD_1 PRIO_TORQUE  // (c), (d)
@@ -58,12 +44,9 @@
 #define CEIL_END     PRIO_DYN     // all real-time tasks, once at the end
 // sem_display is used only by the logger and the display (both SCHED_OTHER):
 // no real-time task can be blocked by it, so it has no ceiling.
-
 // Names used in the log queue
 #define TASK_KIN 'b'
 #define TASK_X_R 'i'
-
-// ********************************* Controllers ***********************************
 #define KP 184
 #define KI 8464
 #define GAMMA_1 10.0
@@ -82,7 +65,6 @@ static const double F_MAT[2][2] = {
     {-14.3839, 14.3839}
 };
 
-// ************************** Timing measurements ***********************************
 // One record per activation. Saved by main after the real-time loop (strategy A).
 struct timing_record{
     int64_t latency_ns; // start of the activation - release time (CLOCK_MONOTONIC)
@@ -97,7 +79,6 @@ struct timing_log{
     int count;
 };
 
-// *********************** Critical sections (cs) ***********************************
 struct critical_u{ // (a) -> (b), (c), (d), (e)
     sem_t sem_variable_u;
     double u_rt[2];
@@ -154,7 +135,6 @@ struct critical_end{ // number of real-time tasks that finished
     int num_threads_finished;
 };
 
-// ****************************** Data of each task *********************************
 typedef struct{ // (a)
     struct critical_u *cs_u;
     struct critical_torque *cs_torque;
@@ -243,7 +223,6 @@ typedef struct{ // (j) display
     struct critical_display *cs_display;
 }Display;
 
-// ********************************** Tasks *****************************************
 extern void *new_gen_u(void *data_t_u);           // (a)
 extern void *kinematics(void *data_t_kin);        // (b)
 extern void *gen_torque(void *data_t_torque);     // (c)
@@ -256,7 +235,6 @@ extern void *gen_x_r(void *data_t_x_r);           // (i)
 extern void *logger(void *data_t_logger);         // (j)
 extern void *display(void *data_t_display);       // (j)
 
-// ********************************* Helpers ****************************************
 // Scheduling of the thread before cs_enter, restored by cs_exit
 struct sched_backup{
     int policy;
