@@ -105,7 +105,6 @@ int main(int argc, char *argv[]){
     }
 
     // ****************************** Critical sections ******************************
-    // static: the log queue alone has 2500 records, better outside the stack
     static struct critical_u cs_u;
     static struct critical_torque cs_torque;
     static struct critical_v_cmd_1 cs_v_cmd_1;
@@ -133,8 +132,8 @@ int main(int argc, char *argv[]){
     if(init_sem(&cs_buffer.can_save, 0, "can_save") == -1) return 1;
     if(init_sem(&cs_display.sem_display, 1, "sem_display") == -1) return 1;
     if(init_sem(&cs_end.sem_end, 1, "sem_end") == -1) return 1;
+    // ********************************************************************************
 
-    // ******************************** Initial values ********************************
     // u = tau = v = u_r = 0 (the robot starts stopped)
     // x(0) = [0 1 0] and x_r(0) = [5/pi 0 0], so (f) already has valid values
     // in its first activation, even if (b) or (i) did not run yet
@@ -152,7 +151,6 @@ int main(int argc, char *argv[]){
     cs_display.x_r[2] = cs_x_r.x_r[2];
     buffer_init(&cs_buffer.buf);
 
-    // ******************************** Data of each task ******************************
     Gen_u data_gen_u = {0};
     data_gen_u.cs_u = &cs_u;
     data_gen_u.cs_torque = &cs_torque;
@@ -233,9 +231,6 @@ int main(int argc, char *argv[]){
         }
     }
 
-    // ******************************** Synchronous release ****************************
-    // t0 is in the future: every thread sleeps until t0, so all of them start
-    // together, even the ones created last
     struct timespec timer_init;
     if(clock_gettime(CLOCK_MONOTONIC, &timer_init) == -1){
         perror("main: clock_gettime");
