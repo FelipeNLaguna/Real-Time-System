@@ -27,11 +27,11 @@ ENG10055 Sistemas de Tempo Real — Prof. Walter Fetter Lages</p>
 
 <h1>Simulação de um Robô Móvel em Tempo Real com Controle</h1>
 <p class="center">Relatório do projeto final<br>
-Aluno: Felipe ____________________ — Matrícula: __________<br>
+Aluno: Felipe Nunes Laguna — Matrícula: 00578399<br>
 Dezembro de 2026</p>
 
 <h2>1. Introdução</h2>
-<p>O objetivo do projeto é simular um robô móvel com acionamento diferencial, controlado em cascata, como um conjunto de tarefas de tempo real. Cada etapa da simulação e do controle (dinâmica, cinemática, linearização, controladores PI, controle de pose e geração da referência) é uma <em>thread</em> POSIX periódica com política <code>SCHED_FIFO</code>. As tarefas de interface (gravação em disco e tela) são <em>threads</em> normais (<code>SCHED_OTHER</code>). A comunicação entre as tarefas é feita por memória compartilhada protegida por semáforos POSIX.</p>
+<p>O objetivo do projeto é simular um robô móvel com acionamento diferencial, controlado em cascata, como um conjunto de tarefas de tempo real. Cada etapa da simulação e do controle (dinâmica, cinemática, linearização, controladores PI, controle de pose e geração da referência) é uma <em>thread</em> POSIX periódica com política <code>SCHED_FIFO</code>. As tarefas de interface (gravação em disco e tela) são <em>threads</em> normais (<code>SCHED_OTHER</code>). A comunicação entre as tarefas é feita por memória compartilhada protegida por semáforos POSIX, com o protocolo de teto imediato (ICPP) para limitar a inversão de prioridade.</p>
 <p>O sistema foi avaliado quanto ao seguimento da trajetória de referência (item 4 do enunciado), aos tempos de computação e ao <em>jitter</em> sem e com carga (item 5), à política e prioridade das <em>threads</em> (item 6) e à escalonabilidade, pela análise de tempo de resposta (item 7).</p>
 <p><b>Ambiente de execução:</b> Linux 7.2.8 com o patch PREEMPT_RT (Ubuntu 24.04), processador Intel Core i5-12400 (6 núcleos, 12 <em>threads</em>), gcc 13.3.0. Salvo indicação contrária, os resultados são da execução com todas as <em>threads</em> presas ao núcleo 0 (<code>taskset -c 0</code>), que é o caso em que vale a análise de tempo de resposta para um processador (seção 5.4). A execução com todos os núcleos é discutida na seção 5.6. Cada execução dura 20 s.</p>
 
@@ -74,11 +74,34 @@ Dezembro de 2026</p>
                           └──> cópia ──> display (tela)
 </pre>
 <p class="cap">Figura 1 — Fluxo de dados entre as tarefas.</p>
-<p>Cada variável compartilhada é uma <i>struct</i> com o valor e um semáforo POSIX binário (<code>critical_u</code>, <code>critical_torque</code>, <code>critical_v_cmd_1</code>/<code>_2</code>, <code>critical_u_r</code>, <code>critical_x</code>, <code>critical_x_r</code>, <code>critical_x_bar</code>, <code>critical_polar</code>, <code>critical_buffer</code> e <code>critical_display</code>). Só se usa <code>sem_wait</code>, conforme a orientação da disciplina. Nenhuma tarefa segura dois semáforos ao mesmo tempo, então não há possibilidade de <i>deadlock</i>. Os cálculos são feitos fora das seções críticas: a tarefa copia as entradas, libera o semáforo, calcula e só então publica o resultado. Assim, as seções críticas são curtas.</p>
+<p>Cada variável compartilhada é uma <i>struct</i> com o valor e um semáforo POSIX binário (<code>critical_u</code>, <code>critical_torque</code>, <code>critical_v_cmd_1</code>/<code>_2</code>, <code>critical_u_r</code>, <code>critical_x</code>, <code>critical_x_r</code>, <code>critical_x_bar</code>, <code>critical_polar</code>, <code>critical_buffer</code> e <code>critical_display</code>). A exclusão mútua usa apenas <code>sem_wait</code> (o <code>sem_trywait</code> não é usado, conforme a orientação da disciplina), combinado com o protocolo de teto descrito na seção 3.4. Nenhuma tarefa segura dois semáforos ao mesmo tempo, então não há possibilidade de <i>deadlock</i>. Os cálculos são feitos fora das seções críticas: a tarefa copia as entradas, libera o semáforo, calcula e só então publica o resultado. Assim, as seções críticas são curtas.</p>
 <p>A tarefa (j) foi dividida em duas <em>threads</em> não-RT. O <b>logger</b> retira os registros da fila circular e grava <code>&lt;prefixo&gt;_y.dat</code> e <code>&lt;prefixo&gt;_x_r.dat</code>. O <b>display</b> mostra <i>t</i>, <i>y</i> e <i>x<sub>r</sub></i> a cada 200 ms, lendo apenas uma cópia mantida pelo logger, de modo que nunca segura um semáforo de que uma tarefa RT precise.</p>
 
 <h3>3.3 Esqueleto das tarefas de tempo real</h3>
 <p>Todas as tarefas RT seguem o mesmo esqueleto: (1) dormir até o instante comum de partida <i>t</i><sub>0</sub>; (2) a cada ativação, ler o relógio, ler as entradas, calcular, publicar e registrar os tempos; (3) somar o período ao instante <b>alvo</b> <i>t</i><sub>0</sub> + <i>kT</i> (nunca ao instante atual, para não acumular <em>drift</em>) e dormir com <code>clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, ...)</code>. O <code>main</code> chama <code>mlockall(MCL_CURRENT | MCL_FUTURE)</code> e cria as <em>threads</em> com <code>PTHREAD_EXPLICIT_SCHED</code>, política e prioridade explícitas.</p>
+
+<h3>3.4 Exclusão mútua e protocolo de teto (ICPP)</h3>
+<p>Com semáforos comuns, ocorre <b>inversão de prioridade</b>: se uma tarefa de prioridade baixa segura um semáforo e é preemptada por uma de prioridade intermediária, a tarefa de prioridade alta que espera o semáforo fica bloqueada por um tempo que depende de tarefas que nem usam o recurso. Para limitar esse bloqueio, foi implementado o <b>protocolo de teto imediato</b> (<em>Immediate Ceiling Priority Protocol</em>, ICPP). O <b>teto</b> de cada semáforo é a maior prioridade entre as tarefas que o usam (Tabela 2). Uma tarefa que entra na seção crítica sobe imediatamente para o teto, de modo que nenhum outro usuário do mesmo semáforo pode preemptá-la ali dentro.</p>
+<table>
+<tr><th>Semáforo</th><th>Usuários</th><th>Teto</th></tr>
+<tr><td class="l"><code>cs_u</code></td><td>(a), (b), (c), (d), (e)</td><td>90</td></tr>
+<tr><td class="l"><code>cs_torque</code></td><td>(a), (c)</td><td>90</td></tr>
+<tr><td class="l"><code>cs_v_cmd_1</code> / <code>cs_v_cmd_2</code></td><td>(c), (d) / (c), (e)</td><td>85</td></tr>
+<tr><td class="l"><code>cs_u_r</code></td><td>(d), (e), (h)</td><td>80</td></tr>
+<tr><td class="l"><code>cs_x</code></td><td>(b), (f)</td><td>75</td></tr>
+<tr><td class="l"><code>sem_buffer</code> (fila de log)</td><td>(b), (i), logger</td><td>75</td></tr>
+<tr><td class="l"><code>cs_x_r</code></td><td>(f), (i)</td><td>70</td></tr>
+<tr><td class="l"><code>cs_x_bar</code></td><td>(f), (g)</td><td>70</td></tr>
+<tr><td class="l"><code>cs_polar</code></td><td>(g), (h)</td><td>65</td></tr>
+<tr><td class="l"><code>sem_end</code> (contador de término)</td><td>todas as tarefas RT</td><td>90</td></tr>
+</table>
+<p class="cap">Tabela 2 — Tetos dos semáforos de exclusão mútua (constantes <code>CEIL_*</code> em <code>rt_tasks.h</code>).</p>
+<p>O POSIX oferece o teto em <code>pthread_mutex</code> com <code>PTHREAD_PRIO_PROTECT</code>, mas um teste mostrou que, numa <em>thread</em> <code>SCHED_OTHER</code>, o <code>pthread_mutex_lock</code> desse mutex retorna <code>EINVAL</code>. Como o enunciado exige que o logger seja uma tarefa normal do Linux, e ele usa a fila junto com (b) e (i), o ICPP foi <b>emulado</b> sobre os próprios semáforos, com duas funções (<code>rt_utils.c</code>):</p>
+<ul>
+<li><code>cs_enter(sem, ceiling, &amp;old)</code>: guarda a política e a prioridade da <em>thread</em>, sobe para <code>SCHED_FIFO</code> com a prioridade do teto (se ela estiver abaixo) e só <b>depois</b> faz <code>sem_wait</code>;</li>
+<li><code>cs_exit(sem, &amp;old)</code>: faz <code>sem_post</code> e só <b>depois</b> restaura a política e a prioridade antigas. Ao ter a prioridade reduzida, a <em>thread</em> vai para o início da fila da sua prioridade (<code>sched(7)</code>).</li>
+</ul>
+<p>Assim, o logger continua <code>SCHED_OTHER</code>, mas, enquanto segura o semáforo da fila, roda como <code>SCHED_FIFO</code> 75 e não pode ser preemptado pelo <code>hackbench</code> nem pelas tarefas (f) a (i). Num só núcleo, quem está no teto nunca encontra o semáforo ocupado, e o <code>sem_wait</code> não bloqueia; com vários núcleos, é o semáforo que continua garantindo a exclusão mútua. Os semáforos contadores da fila (<code>can_send</code> e <code>can_save</code>) são de sincronização, e não de exclusão mútua, e não têm teto. O semáforo do display é usado apenas pelo logger e pelo display, ambos não-RT, e também não tem teto.</p>
 
 <h2>4. Decisões de implementação</h2>
 <p><b>1. Liberação síncrona.</b> O instante de partida é <i>t</i><sub>0</sub> = agora + 500 ms, e cada <em>thread</em> dorme até <i>t</i><sub>0</sub> antes do laço. Sem isso, as <em>threads</em> criadas depois de <i>t</i><sub>0</sub> encontravam instantes de ativação já passados: o <code>clock_nanosleep</code> absoluto retornava imediatamente e a tarefa executava várias ativações em rajada. Nos PI, cada ativação da rajada somava <i>e</i>·<i>T</i> com <i>u</i> = 0 (<em>windup</em> da integral), e o pico de <i>u</i><sub>1</sub> no teste de degrau chegou a 1,42, em vez de ≈ 1,16. A pilha das <em>threads</em> foi reduzida para 256 KiB, porque, com <code>MCL_FUTURE</code>, os 8 MiB padrão eram travados na RAM a cada <code>pthread_create</code>, o que tornava a criação lenta.</p>
@@ -87,17 +110,17 @@ Dezembro de 2026</p>
 <p><b>4. Normalização de ângulos.</b> Em <i>t</i> = 10 s, θ<sub><i>r</i></sub> salta de +2π para −2π. É o mesmo ângulo, mas o controlador enxergaria um erro de 4π. θ̄ (na tarefa f) e α (na tarefa g) são normalizados em (−π, π] com atan2(sen, cos). Numa simulação das mesmas equações, sem normalização, o erro máximo de posição após 5 s foi de 1,63 m; com normalização, de 0,17 m. <b>Esta decisão não está no enunciado.</b></p>
 <p><b>5. <i>e</i>, ψ e α numa única seção crítica</b>, para que (h) nunca combine valores de duas ativações diferentes de (g).</p>
 <p><b>6. Referência no tempo nominal.</b> A tarefa (i) calcula <i>x<sub>r</sub></i> no instante nominal <i>k</i>·50 ms, e não no instante lido do relógio, para que a referência não dependa do <em>jitter</em>.</p>
-<p><b>7. Sem protocolo de teto.</b> Usou-se apenas <code>sem_wait</code>, como orientado. A inversão de prioridade possível foi incluída na análise de tempo de resposta como termo de bloqueio (seção 5.4).</p>
+<p><b>7. Protocolo de teto emulado (seção 3.4).</b> O custo é de duas chamadas de sistema (<code>sched_setscheduler</code>) por seção crítica em que a tarefa precisa mudar de prioridade. Numa comparação no núcleo 0, sem carga, com as versões sem e com teto, o tempo médio de computação de (c) passou de 0,97 para 8,28 µs, e o de (h) de 1,14 para 8,39 µs; (a) não muda, porque a sua prioridade (90) já é o teto de todos os semáforos que usa. A trajetória foi idêntica nas duas versões. Em troca, o bloqueio de cada tarefa fica limitado a uma única seção crítica (seção 5.4).</p>
 
 <h2>5. Resultados</h2>
 <h3>5.1 Trajetória (item 4)</h3>
-<p class="center"><img src="figures/trajectory.png" style="width:11cm" alt="Trajetória no plano"></p>
+<p class="center"><img src="figures/trajectory.png" style="width:9cm" alt="Trajetória no plano"></p>
 <p class="cap">Figura 2 — Trajetória do robô <i>y</i>(<i>k</i>) e referência (<i>x<sub>r</sub></i>, <i>y<sub>r</sub></i>) no plano, 20 s, núcleo 0, sem carga.</p>
-<p class="center"><img src="figures/y_k.png" style="width:15.5cm" alt="y(k) e referência no tempo"></p>
+<p class="center"><img src="figures/y_k.png" style="width:13.5cm" alt="y(k) e referência no tempo"></p>
 <p class="cap">Figura 3 — Saída amostrada <i>y</i>(<i>k</i>) (a cada 10 ms) e referência (a cada 50 ms) no tempo; θ é mostrado normalizado em (−π, π].</p>
 <p>Foram registradas 2000 amostras de <i>y</i> e 400 da referência, como esperado (20 s / 10 ms e 20 s / 50 ms). O robô parte de (0, 1), alcança o círculo em cerca de 0,5 s e passa a segui-lo. Depois de 5 s, o erro de posição em relação à referência tem <b>máximo de 0,173 m e média de 0,122 m</b>. Uma simulação em Python das mesmas equações, com os mesmos períodos e a ordem de execução fixa, deu os mesmos valores.</p>
 <p>O erro residual é uma característica da lei de controle, e não da implementação: como <i>u</i><sub><i>r</i>1</sub> = −γ<sub>1</sub><i>e</i> cos α, para o robô andar a 1 m/s é preciso que <i>e</i>|cos α| ≈ 1/γ<sub>1</sub> = 0,1 m. A lei (12)-(13) estabiliza a pose em relação a uma referência, sem antecipar o movimento dela; com a referência em movimento, sobra um erro de seguimento dessa ordem. O raio médio do robô após 5 s foi de 1,645 m, contra 1,592 m da referência.</p>
-<p>Outras observações: (i) até 10 s, o robô anda <b>de ré</b> (<i>u</i><sub>1</sub> médio de −1,07 m/s) e, depois da inversão, de frente (+1,01 m/s); a velocidade angular média foi ±0,63 rad/s ≈ ±0,2π, como esperado; (ii) θ não converge para θ<sub><i>r</i></sub>, porque θ<sub><i>r</i></sub> = 0,2π<i>t</i> é o ângulo <b>polar</b> do ponto de referência, e não a direção da tangente ao círculo, que é θ<sub><i>r</i></sub> ± π/2 (na Figura 3, a diferença entre as duas curvas é de π/2); (iii) a referência muda em degraus a cada 50 ms, enquanto o controle de pose roda a 10 ms; (iv) a inversão em <i>t</i> = 10 s produz a pequena laçada visível à direita na Figura 2; (v) no início, com <i>e</i> ≈ 1,9 m, o controle pede <i>u</i><sub>1</sub> de até 19 m/s, já que as leis não têm saturação; num robô real, esse valor seria limitado pelos atuadores.</p>
+<p>Outras observações: (i) até 10 s, o robô anda <b>de ré</b> (<i>u</i><sub>1</sub> médio de −1,07 m/s) e, depois da inversão, de frente (+0,99 m/s); a velocidade angular média foi de +0,63 e −0,61 rad/s ≈ ±0,2π, como esperado; (ii) θ não converge para θ<sub><i>r</i></sub>, porque θ<sub><i>r</i></sub> = 0,2π<i>t</i> é o ângulo <b>polar</b> do ponto de referência, e não a direção da tangente ao círculo, que é θ<sub><i>r</i></sub> ± π/2 (na Figura 3, a diferença entre as duas curvas é de π/2); (iii) a referência muda em degraus a cada 50 ms, enquanto o controle de pose roda a 10 ms; (iv) a inversão em <i>t</i> = 10 s produz a pequena laçada visível à direita na Figura 2; (v) no início, com <i>e</i> ≈ 1,9 m, o controle pede <i>u</i><sub>1</sub> de até 19 m/s, já que as leis não têm saturação; num robô real, esse valor seria limitado pelos atuadores.</p>
 <p>As trajetórias sem carga e com <code>hackbench</code> foram <b>idênticas</b> (diferença máxima de 0,0 m entre os arquivos). Com todas as tarefas num núcleo, a ordem de execução é ditada pelas prioridades, e os atrasos de ativação medidos (seção 5.2) não chegaram a alterar a ordem nem os valores lidos por cada tarefa.</p>
 
 <h3>5.2 Tempos de computação e jitter (item 5)</h3>
@@ -105,97 +128,107 @@ Dezembro de 2026</p>
 <table>
 <tr><th rowspan="2">Tarefa</th><th colspan="5">Sem carga</th><th colspan="5">Com carga</th></tr>
 <tr><th>média</th><th>var.</th><th>desvio</th><th>mín.</th><th>máx.</th><th>média</th><th>var.</th><th>desvio</th><th>mín.</th><th>máx.</th></tr>
-<tr><td class="l">(a) dinâmica</td><td>0,354</td><td>0,005</td><td>0,073</td><td>0,173</td><td>1,594</td><td>0,351</td><td>0,004</td><td>0,063</td><td>0,164</td><td>1,322</td></tr>
-<tr><td class="l">(c) linearização</td><td>0,263</td><td>0,003</td><td>0,059</td><td>0,178</td><td>2,597</td><td>0,262</td><td>0,003</td><td>0,054</td><td>0,177</td><td>1,931</td></tr>
-<tr><td class="l">(d) PI linear</td><td>0,256</td><td>0,005</td><td>0,072</td><td>0,163</td><td>2,129</td><td>0,270</td><td>0,008</td><td>0,087</td><td>0,173</td><td>1,643</td></tr>
-<tr><td class="l">(e) PI angular</td><td>0,258</td><td>0,009</td><td>0,096</td><td>0,161</td><td>2,843</td><td>0,266</td><td>0,009</td><td>0,096</td><td>0,161</td><td>2,219</td></tr>
-<tr><td class="l">(b) cinemática</td><td>2,455</td><td>0,381</td><td>0,618</td><td>1,014</td><td>4,885</td><td>2,541</td><td>0,424</td><td>0,651</td><td>0,749</td><td>4,906</td></tr>
-<tr><td class="l">(f) transformação</td><td>0,745</td><td>0,051</td><td>0,226</td><td>0,274</td><td>1,525</td><td>0,739</td><td>0,051</td><td>0,226</td><td>0,274</td><td>1,874</td></tr>
-<tr><td class="l">(g) polares</td><td>0,639</td><td>0,022</td><td>0,147</td><td>0,329</td><td>1,470</td><td>0,627</td><td>0,021</td><td>0,144</td><td>0,235</td><td>1,513</td></tr>
-<tr><td class="l">(h) pose</td><td>0,297</td><td>0,008</td><td>0,087</td><td>0,167</td><td>0,857</td><td>0,302</td><td>0,010</td><td>0,102</td><td>0,160</td><td>1,249</td></tr>
-<tr><td class="l">(i) referência</td><td>0,725</td><td>0,036</td><td>0,191</td><td>0,415</td><td>1,376</td><td>0,656</td><td>0,025</td><td>0,158</td><td>0,358</td><td>1,354</td></tr>
+<tr><td class="l">(a) dinâmica</td><td>1,12</td><td>0,14</td><td>0,38</td><td>0,20</td><td>7,7</td><td>0,35</td><td>0,01</td><td>0,12</td><td>0,24</td><td>3,8</td></tr>
+<tr><td class="l">(c) linearização</td><td>7,74</td><td>4,81</td><td>2,19</td><td>1,53</td><td>21,9</td><td>2,00</td><td>0,12</td><td>0,35</td><td>1,65</td><td>12,5</td></tr>
+<tr><td class="l">(d) PI linear</td><td>6,96</td><td>3,65</td><td>1,91</td><td>1,42</td><td>20,1</td><td>1,60</td><td>0,03</td><td>0,17</td><td>1,45</td><td>3,9</td></tr>
+<tr><td class="l">(e) PI angular</td><td>7,02</td><td>3,77</td><td>1,94</td><td>1,43</td><td>21,2</td><td>1,62</td><td>0,03</td><td>0,18</td><td>1,46</td><td>6,6</td></tr>
+<tr><td class="l">(b) cinemática</td><td>9,41</td><td>7,16</td><td>2,68</td><td>1,63</td><td>29,5</td><td>3,23</td><td>0,48</td><td>0,69</td><td>1,83</td><td>10,5</td></tr>
+<tr><td class="l">(f) transformação</td><td>5,46</td><td>2,64</td><td>1,63</td><td>0,95</td><td>29,1</td><td>1,61</td><td>0,14</td><td>0,37</td><td>1,09</td><td>5,5</td></tr>
+<tr><td class="l">(g) polares</td><td>5,09</td><td>1,88</td><td>1,37</td><td>1,01</td><td>22,5</td><td>1,50</td><td>0,06</td><td>0,24</td><td>1,06</td><td>4,5</td></tr>
+<tr><td class="l">(h) pose</td><td>7,61</td><td>5,20</td><td>2,28</td><td>1,52</td><td>29,3</td><td>1,76</td><td>0,04</td><td>0,21</td><td>1,56</td><td>4,0</td></tr>
+<tr><td class="l">(i) referência</td><td>8,89</td><td>7,28</td><td>2,70</td><td>1,89</td><td>28,5</td><td>2,04</td><td>0,03</td><td>0,17</td><td>1,77</td><td>3,1</td></tr>
 </table>
-<p class="cap">Tabela 2 — Tempo de computação <i>C</i> [µs].</p>
+<p class="cap">Tabela 3 — Tempo de computação <i>C</i> [µs].</p>
 <table>
 <tr><th rowspan="2">Tarefa</th><th colspan="5">Sem carga</th><th colspan="5">Com carga</th></tr>
 <tr><th>média</th><th>var.</th><th>desvio</th><th>mín.</th><th>máx.</th><th>média</th><th>var.</th><th>desvio</th><th>mín.</th><th>máx.</th></tr>
-<tr><td class="l">(a) dinâmica</td><td>4,06</td><td>26,5</td><td>5,15</td><td>1,77</td><td>568,6</td><td>4,26</td><td>56,4</td><td>7,51</td><td>1,54</td><td>493,7</td></tr>
-<tr><td class="l">(c) linearização</td><td>5,83</td><td>27,0</td><td>5,20</td><td>2,91</td><td>571,1</td><td>6,05</td><td>56,9</td><td>7,55</td><td>2,56</td><td>495,5</td></tr>
-<tr><td class="l">(d) PI linear</td><td>7,82</td><td>36,4</td><td>6,03</td><td>3,99</td><td>572,7</td><td>8,01</td><td>48,6</td><td>6,97</td><td>4,52</td><td>492,6</td></tr>
-<tr><td class="l">(e) PI angular</td><td>9,34</td><td>37,5</td><td>6,12</td><td>5,18</td><td>575,0</td><td>9,59</td><td>49,8</td><td>7,06</td><td>5,58</td><td>494,2</td></tr>
-<tr><td class="l">(b) cinemática</td><td>12,49</td><td>6,2</td><td>2,50</td><td>7,66</td><td>22,0</td><td>12,72</td><td>61,5</td><td>7,84</td><td>7,32</td><td>343,8</td></tr>
-<tr><td class="l">(f) transformação</td><td>16,83</td><td>11,4</td><td>3,37</td><td>9,95</td><td>29,1</td><td>17,04</td><td>67,7</td><td>8,23</td><td>9,87</td><td>349,3</td></tr>
-<tr><td class="l">(g) polares</td><td>19,32</td><td>15,1</td><td>3,89</td><td>11,25</td><td>32,7</td><td>19,41</td><td>71,8</td><td>8,48</td><td>11,21</td><td>351,9</td></tr>
-<tr><td class="l">(h) pose</td><td>21,65</td><td>18,8</td><td>4,33</td><td>12,64</td><td>35,5</td><td>21,72</td><td>76,1</td><td>8,72</td><td>12,51</td><td>354,0</td></tr>
-<tr><td class="l">(i) referência</td><td>24,33</td><td>22,5</td><td>4,75</td><td>14,51</td><td>38,1</td><td>24,97</td><td>301,1</td><td>17,35</td><td>15,01</td><td>355,8</td></tr>
+<tr><td class="l">(a) dinâmica</td><td>10,17</td><td>16,6</td><td>4,08</td><td>1,54</td><td>52,8</td><td>3,87</td><td>1,9</td><td>1,36</td><td>2,08</td><td>31,9</td></tr>
+<tr><td class="l">(c) linearização</td><td>15,47</td><td>29,7</td><td>5,45</td><td>2,58</td><td>58,7</td><td>5,53</td><td>2,8</td><td>1,66</td><td>3,41</td><td>43,3</td></tr>
+<tr><td class="l">(d) PI linear</td><td>28,41</td><td>75,4</td><td>8,68</td><td>5,31</td><td>78,6</td><td>9,09</td><td>4,5</td><td>2,13</td><td>6,40</td><td>54,8</td></tr>
+<tr><td class="l">(e) PI angular</td><td>39,29</td><td>130,3</td><td>11,41</td><td>7,54</td><td>98,3</td><td>11,80</td><td>5,5</td><td>2,33</td><td>8,98</td><td>58,2</td></tr>
+<tr><td class="l">(b) cinemática</td><td>54,79</td><td>215,3</td><td>14,67</td><td>11,23</td><td>125,0</td><td>16,05</td><td>5,9</td><td>2,43</td><td>13,50</td><td>40,0</td></tr>
+<tr><td class="l">(f) transformação</td><td>68,92</td><td>331,8</td><td>18,21</td><td>14,13</td><td>166,7</td><td>20,97</td><td>10,9</td><td>3,30</td><td>16,81</td><td>53,2</td></tr>
+<tr><td class="l">(g) polares</td><td>78,98</td><td>429,7</td><td>20,73</td><td>16,12</td><td>203,0</td><td>24,26</td><td>15,2</td><td>3,90</td><td>19,17</td><td>64,0</td></tr>
+<tr><td class="l">(h) pose</td><td>88,56</td><td>532,4</td><td>23,07</td><td>18,16</td><td>219,9</td><td>27,27</td><td>18,9</td><td>4,35</td><td>21,47</td><td>78,6</td></tr>
+<tr><td class="l">(i) referência</td><td>103,50</td><td>807,3</td><td>28,41</td><td>21,59</td><td>255,1</td><td>31,43</td><td>12,9</td><td>3,59</td><td>25,62</td><td>59,3</td></tr>
 </table>
-<p class="cap">Tabela 3 — Jitter de ativação <i>J</i> = início − (<i>t</i><sub>0</sub> + <i>kT</i>) [µs; variância em µs²]. Nenhum deadline foi perdido em nenhum cenário.</p>
-<p class="center"><img src="figures/comp_time.png" style="width:12cm" alt="Tempo de computação por ativação"></p>
+<p class="cap">Tabela 4 — Jitter de ativação <i>J</i> = início − (<i>t</i><sub>0</sub> + <i>kT</i>) [µs; variância em µs²]. Nenhum deadline foi perdido em nenhum cenário.</p>
+<p class="center"><img src="figures/comp_time.png" style="width:8.5cm" alt="Tempo de computação por ativação"></p>
 <p class="cap">Figura 4 — Tempo de computação de cada ativação, por tarefa, sem carga (azul) e com carga (laranja).</p>
-<p class="center"><img src="figures/jitter.png" style="width:14.5cm" alt="Jitter no tempo"></p>
-<p class="cap">Figura 5 — Jitter de ativação no tempo (escala logarítmica) das tarefas (a), (b) e (i).</p>
-<p><b>Tempo de computação.</b> <i>C</i> é praticamente o mesmo com e sem carga: médias abaixo de 1 µs, exceto a cinemática (≈ 2,5 µs, que calcula seno, cosseno e enfileira o registro de log), e máximos de até 4,9 µs. É o esperado, porque <code>CLOCK_THREAD_CPUTIME_ID</code> mede só o tempo de CPU da própria ativação, e a carga não altera o trabalho de cada tarefa. Os máximos isolados (Figura 4) são provavelmente efeitos de cache e de interrupções contabilizadas durante a ativação.</p>
-<p><b>Jitter.</b> (i) A média de <i>J</i> cresce em escada com a prioridade: 4,1 µs em (a), 5,8 em (c), 7,8 e 9,3 em (d) e (e), 12,5 em (b), até 24,3 µs em (i). Num núcleo só, todas as tarefas acordam no mesmo instante a cada 10 ms e executam em ordem de prioridade; o atraso de cada uma inclui a execução das anteriores e as trocas de contexto. É a precedência por prioridade funcionando. (ii) Com carga, a média quase não muda, mas o desvio padrão e o máximo crescem, sobretudo nas tarefas de 10 ms e 50 ms (máximo de ~30 µs para ~350 µs, e desvio de (i) de 4,7 para 17,4 µs). (iii) Os máximos vêm de eventos isolados e simultâneos (Figura 5): em <i>t</i> ≈ 17,8 s da execução com carga, o mesmo atraso aparece em (a), (b) e (i) ao mesmo tempo. Isso indica que, nesse instante, o núcleo inteiro ficou indisponível, e não que uma tarefa atrasou outra (seção 5.5).</p>
+<p class="center"><img src="figures/jitter.png" style="width:13cm" alt="Jitter no tempo"></p>
+<p class="cap">Figura 5 — Jitter de ativação no tempo (escala logarítmica) das tarefas (a), (b) e (i), sem carga (azul) e com carga (laranja).</p>
+<p><b>Tempo de computação.</b> Os valores incluem o custo do protocolo de teto: as tarefas que mudam de prioridade ao entrar nas seções críticas fazem duas chamadas de sistema por seção, o que explica por que (a), que nunca muda de prioridade, tem o menor <i>C</i>. O resultado que parece contraditório é que <b><i>C</i> é cerca de 3 a 4 vezes menor com carga</b> (por exemplo, 7,74 → 2,00 µs em (c)). A causa provável é o gerenciamento de energia do processador. A CPU usa o governador de frequência <code>powersave</code> (0,8 a 4,4 GHz). Sem carga, o núcleo fica ocioso quase todo o tempo (utilização de 6 %), reduz o relógio e entra em estados de baixo consumo (<em>C-states</em>), que perdem o conteúdo das <em>caches</em>; cada ativação executa então mais devagar. Com o <code>hackbench</code>, o núcleo nunca fica ocioso e roda na frequência máxima.</p>
+<p><b>Jitter.</b> (i) A média de <i>J</i> cresce em escada com a prioridade, de 10 µs em (a) a 104 µs em (i), sem carga. Num núcleo só, as tarefas de mesmo instante de liberação executam em ordem de prioridade, e o atraso de cada uma inclui a execução das anteriores. É a precedência por prioridade funcionando. (ii) Também o <i>J</i> é <b>menor com carga</b> (de 3 a 4 vezes na média), pelo mesmo motivo: além de executar mais devagar, um núcleo ocioso precisa sair do C-state antes de atender o temporizador (seção 5.5). Na Figura 5, o <i>J</i> sem carga de (b) e (i) alterna entre dois patamares, e o patamar inferior coincide com o nível com carga, o que é compatível com o núcleo ora dormindo, ora acordado. (iii) Os máximos de <i>J</i> desta execução ficaram abaixo de 260 µs, e não houve os picos isolados de ~570 µs observados numa execução anterior (seção 5.5).</p>
 
 <h3>5.3 Política e prioridade das threads (item 6)</h3>
 <p>Saída de <code>ps -axHo pid,policy,ni,pri,rtprio,pcpu,psr,cmd</code> obtida cerca de 5 s após o início da execução com carga (a execução sem carga é idêntica, exceto pelo PID):</p>
 <pre>
     PID POL  NI PRI RTPRIO %CPU PSR CMD
- 155231 TS    0  19      -  0.0  10 sudo taskset -c 0 ./main load
- 155233 TS    0  19      -  0.0   9 sudo taskset -c 0 ./main load
- 155234 TS    0  19      -  0.0   0 ./main load
- 155234 FF    - 130     90  0.2   0 ./main load
- 155234 FF    - 125     85  0.0   0 ./main load
- 155234 FF    - 120     80  0.0   0 ./main load
- 155234 FF    - 120     80  0.0   0 ./main load
- 155234 FF    - 115     75  0.0   0 ./main load
- 155234 FF    - 110     70  0.0   0 ./main load
- 155234 FF    - 105     65  0.0   0 ./main load
- 155234 FF    - 100     60  0.0   0 ./main load
- 155234 FF    -  95     55  0.0   0 ./main load
- 155234 TS    0  19      -  0.0   0 ./main load
- 155234 TS    0  19      -  0.0   0 ./main load
+  18047 TS    0  19      -  0.0   3 sudo taskset -c 0 ./main load
+  18049 TS    0  19      -  0.0   4 sudo taskset -c 0 ./main load
+  18050 TS    0  19      -  0.0   0 ./main load
+  18050 FF    - 130     90  0.2   0 ./main load
+  18050 FF    - 125     85  0.2   0 ./main load
+  18050 FF    - 120     80  0.0   0 ./main load
+  18050 FF    - 120     80  0.0   0 ./main load
+  18050 FF    - 115     75  0.0   0 ./main load
+  18050 FF    - 110     70  0.0   0 ./main load
+  18050 FF    - 105     65  0.0   0 ./main load
+  18050 FF    - 100     60  0.0   0 ./main load
+  18050 FF    -  95     55  0.0   0 ./main load
+  18050 TS    0  19      -  0.0   0 ./main load
+  18050 TS    0  19      -  0.0   0 ./main load
 </pre>
-<p>A primeira linha de <code>./main</code> é a <em>thread</em> principal (<code>TS</code>, ou seja, <code>SCHED_OTHER</code>). Seguem as nove tarefas RT, com política <code>FF</code> (<code>SCHED_FIFO</code>) e prioridade de tempo real de 90 a 55, na ordem da Tabela 1. Para elas, a coluna NI não se aplica (“-”), e PRI = 40 + RTPRIO. As duas últimas são o logger e o display (<code>TS</code>, nice 0). A coluna PSR mostra que todas executam no núcleo 0, por causa do <code>taskset -c 0</code>; o <code>sudo</code> e o <code>taskset</code> rodam em outros núcleos. A utilização (%CPU) é desprezível: 0,2 % para a dinâmica e menos de 0,1 % para as demais.</p>
+<p>A primeira linha de <code>./main</code> é a <em>thread</em> principal (<code>TS</code>, ou seja, <code>SCHED_OTHER</code>). Seguem as nove tarefas RT, com política <code>FF</code> (<code>SCHED_FIFO</code>) e prioridade de tempo real de 90 a 55, na ordem da Tabela 1. Para elas, a coluna NI não se aplica (“-”), e PRI = 40 + RTPRIO. As duas últimas são o logger e o display (<code>TS</code>, nice 0). A coluna PSR mostra que todas executam no núcleo 0, por causa do <code>taskset -c 0</code>; o <code>sudo</code> e o <code>taskset</code> rodam em outros núcleos. A utilização (%CPU) é desprezível: 0,2 % para a dinâmica e a linearização e menos de 0,1 % para as demais. O logger aparece como <code>TS</code> porque o <code>ps</code> foi tirado fora de uma seção crítica; ele só vira <code>FF</code> 75 durante a retirada de um registro da fila (seção 3.4).</p>
 
 <h3>5.4 Análise de escalonabilidade (item 7)</h3>
 <p>Usou-se a análise de tempo de resposta para prioridades fixas, com deadline igual ao período:</p>
 <p class="center"><i>R<sub>i</sub></i> = <i>C<sub>i</sub></i> + <i>B<sub>i</sub></i> + Σ<sub><i>j</i> ∈ hp(<i>i</i>)</sub> ⌈<i>R<sub>i</sub></i> / <i>T<sub>j</sub></i>⌉ <i>C<sub>j</sub></i>,</p>
 <p>iterada até convergir. <i>C<sub>i</sub></i> é o WCET medido (o maior <i>C</i> entre os dois cenários). hp(<i>i</i>) inclui as tarefas de prioridade maior <b>ou igual</b>, porque (d) e (e), de mesma prioridade, podem atrasar uma à outra. O bloqueio <i>B<sub>i</sub></i> foi calculado de duas formas:</p>
 <ul>
-<li><b><i>B</i><sub>single</sub></b>: a maior seção crítica de uma tarefa de prioridade menor que compartilha um semáforo com <i>i</i>. É o limite que valeria com o protocolo de teto. Como a seção crítica não foi medida isoladamente, ela foi limitada pelo <i>C</i> inteiro da tarefa (estimativa pessimista).</li>
-<li><b><i>B</i><sub>plain</sub></b>: com semáforos comuns, que é o caso implementado. Enquanto a tarefa de prioridade menor segura o semáforo, as tarefas de prioridade intermediária podem preemptá-la (inversão de prioridade), então os seus <i>C</i> também entram no bloqueio.</li>
+<li><b><i>B</i><sub>icpp</sub></b>, o caso implementado: com o ICPP, a tarefa <i>i</i> pode ser bloqueada no máximo uma vez, por uma seção crítica de uma tarefa de prioridade menor (ou do logger) num semáforo cujo <b>teto é maior ou igual</b> à prioridade de <i>i</i>, <b>mesmo que <i>i</i> não use esse semáforo</b>. Por exemplo, (h), de prioridade 60, não compartilha nada com (i); mas, quando (i) entra em <code>cs_x_r</code>, sobe para 70, e (h) precisa esperar. Como a seção crítica não foi medida isoladamente, ela foi limitada pelo <i>C</i> inteiro da tarefa (estimativa pessimista).</li>
+<li><b><i>B</i><sub>plain</sub></b>, para comparação: semáforos comuns, sem protocolo. Enquanto a tarefa de prioridade menor segura o semáforo, as tarefas de prioridade intermediária podem preemptá-la (inversão de prioridade), e os seus <i>C</i> também entram no bloqueio.</li>
 </ul>
-<p>A seção crítica do logger na fila, compartilhada com (b) e (i), foi estimada em 10 µs.</p>
+<p>A seção crítica do logger na fila foi estimada em 10 µs.</p>
 <table>
-<tr><th>Tarefa</th><th><i>T</i> [ms]</th><th>Prio.</th><th><i>C</i> [µs]</th><th><i>B</i><sub>single</sub> [µs]</th><th><i>R</i><sub>single</sub> [µs]</th><th><i>B</i><sub>plain</sub> [µs]</th><th><i>R</i><sub>plain</sub> [µs]</th><th><i>R</i> ≤ <i>T</i>?</th></tr>
-<tr><td class="l">(a) dinâmica</td><td>1</td><td>90</td><td>1,6</td><td>4,9</td><td>6,5</td><td>12,5</td><td>14,1</td><td>sim</td></tr>
-<tr><td class="l">(c) linearização</td><td>1</td><td>85</td><td>2,6</td><td>4,9</td><td>9,1</td><td>9,9</td><td>14,1</td><td>sim</td></tr>
-<tr><td class="l">(d) PI linear</td><td>2</td><td>80</td><td>2,1</td><td>4,9</td><td>14,1</td><td>9,5</td><td>18,7</td><td>sim</td></tr>
-<tr><td class="l">(e) PI angular</td><td>2</td><td>80</td><td>2,8</td><td>4,9</td><td>14,1</td><td>9,5</td><td>18,7</td><td>sim</td></tr>
-<tr><td class="l">(b) cinemática</td><td>10</td><td>75</td><td>4,9</td><td>10,0</td><td>24,1</td><td>16,0</td><td>30,1</td><td>sim</td></tr>
-<tr><td class="l">(f) transformação</td><td>10</td><td>70</td><td>1,9</td><td>1,5</td><td>17,5</td><td>4,1</td><td>20,1</td><td>sim</td></tr>
-<tr><td class="l">(g) polares</td><td>10</td><td>65</td><td>1,5</td><td>1,2</td><td>18,7</td><td>1,2</td><td>18,7</td><td>sim</td></tr>
-<tr><td class="l">(h) pose</td><td>10</td><td>60</td><td>1,2</td><td>0,0</td><td>18,7</td><td>0,0</td><td>18,7</td><td>sim</td></tr>
-<tr><td class="l">(i) referência</td><td>50</td><td>55</td><td>1,4</td><td>10,0</td><td>30,1</td><td>10,0</td><td>30,1</td><td>sim</td></tr>
+<tr><th>Tarefa</th><th><i>T</i> [ms]</th><th>Prio.</th><th><i>C</i> [µs]</th><th><i>B</i><sub>icpp</sub> [µs]</th><th><i>R</i><sub>icpp</sub> [µs]</th><th><i>B</i><sub>plain</sub> [µs]</th><th><i>R</i><sub>plain</sub> [µs]</th><th><i>R</i> ≤ <i>T</i>?</th></tr>
+<tr><td class="l">(a) dinâmica</td><td>1</td><td>90</td><td>7,7</td><td>29,5</td><td>37,3</td><td>92,8</td><td>100,5</td><td>sim</td></tr>
+<tr><td class="l">(c) linearização</td><td>1</td><td>85</td><td>21,9</td><td>29,5</td><td>59,2</td><td>70,9</td><td>100,5</td><td>sim</td></tr>
+<tr><td class="l">(d) PI linear</td><td>2</td><td>80</td><td>20,1</td><td>29,5</td><td>100,5</td><td>110,5</td><td>181,5</td><td>sim</td></tr>
+<tr><td class="l">(e) PI angular</td><td>2</td><td>80</td><td>21,2</td><td>29,5</td><td>100,5</td><td>110,5</td><td>181,5</td><td>sim</td></tr>
+<tr><td class="l">(b) cinemática</td><td>10</td><td>75</td><td>29,5</td><td>29,3</td><td>129,8</td><td>119,5</td><td>220,0</td><td>sim</td></tr>
+<tr><td class="l">(f) transformação</td><td>10</td><td>70</td><td>29,1</td><td>29,3</td><td>158,9</td><td>80,3</td><td>210,0</td><td>sim</td></tr>
+<tr><td class="l">(g) polares</td><td>10</td><td>65</td><td>22,5</td><td>29,3</td><td>181,5</td><td>29,3</td><td>181,5</td><td>sim</td></tr>
+<tr><td class="l">(h) pose</td><td>10</td><td>60</td><td>29,3</td><td>28,5</td><td>210,0</td><td>0,0</td><td>181,5</td><td>sim</td></tr>
+<tr><td class="l">(i) referência</td><td>50</td><td>55</td><td>28,5</td><td>10,0</td><td>220,0</td><td>10,0</td><td>220,0</td><td>sim</td></tr>
 </table>
-<p class="cap">Tabela 4 — Análise de tempo de resposta (núcleo 0, WCET medido). Utilização total <i>U</i> = Σ <i>C<sub>i</sub></i>/<i>T<sub>i</sub></i> ≈ 0,008.</p>
-<p>Todas as tarefas são escalonáveis, nas duas hipóteses de bloqueio, com folga de pelo menos duas ordens de grandeza: o maior tempo de resposta calculado é de 30 µs, contra um deadline mínimo de 1 ms. A utilização é de 0,8 %, bem abaixo do limite de Liu e Layland para 9 tarefas (9(2<sup>1/9</sup> − 1) ≈ 0,72). Por isso, mesmo sem o protocolo de teto, a inversão de prioridade não compromete os deadlines deste sistema.</p>
-<p><b>Limitações da análise.</b> (i) A análise supõe que cada tarefa é liberada exatamente em <i>t</i><sub>0</sub> + <i>kT</i>. O atraso de liberação medido (até ~575 µs, seção 5.5) entra somado: <i>R</i> = <i>J</i> + <i>w</i>. Mesmo assim, o maior tempo de resposta medido foi de 575,6 µs, abaixo do menor período (1 ms). (ii) Ela vale para um único processador; por isso a validação usou <code>taskset -c 0</code>. (iii) O logger é <code>SCHED_OTHER</code>. Se ele for preemptado por outra tarefa normal (por exemplo, o <code>hackbench</code>) enquanto segura o semáforo da fila, o bloqueio de (b) e (i) passa a depender do escalonador CFS e deixa de ser limitado pela análise. Nas medições, isso não ocorreu: o tempo de resposta de (b) e (i) nunca passou de <i>J</i> + <i>C</i> + 1,4 µs. Um protocolo de teto, ou um logger de tempo real de baixa prioridade, eliminaria esse risco.</p>
+<p class="cap">Tabela 5 — Análise de tempo de resposta (núcleo 0, WCET medido). Utilização total <i>U</i> = Σ <i>C<sub>i</sub></i>/<i>T<sub>i</sub></i> ≈ 0,062.</p>
+<p>Todas as tarefas são escalonáveis, nas duas hipóteses de bloqueio: o maior tempo de resposta calculado é de 220 µs, contra um deadline mínimo de 1 ms. A utilização é de 6,2 %, bem abaixo do limite de Liu e Layland para 9 tarefas (9(2<sup>1/9</sup> − 1) ≈ 0,72). Com o ICPP, o bloqueio das tarefas de prioridade alta cai bastante (de 92,8 para 29,5 µs em (a)), porque nenhuma tarefa intermediária pode preemptar quem está na seção crítica. O preço aparece em (h): sem protocolo, ela não seria bloqueada, mas com o ICPP pode esperar uma seção crítica de (i) ou do logger, cujos tetos (70 e 75) estão acima da sua prioridade. É a característica do protocolo: o bloqueio passa a ser <b>limitado e previsível</b>, ainda que algumas tarefas sejam bloqueadas por recursos que não usam.</p>
+<p><b>Limitações da análise.</b> (i) A análise supõe que cada tarefa é liberada exatamente em <i>t</i><sub>0</sub> + <i>kT</i>. A parte do atraso que vem da plataforma (o núcleo acordar e atender o temporizador) se soma ao tempo de resposta. Por isso, o maior tempo de resposta medido, 280 µs em (i), passa dos 220 µs calculados, mas continua muito abaixo do período. (ii) Ela vale para um único processador; por isso a validação usou <code>taskset -c 0</code>. (iii) O bloqueio pelo logger, que é <code>SCHED_OTHER</code>, só é limitado porque o ICPP o eleva a <code>SCHED_FIFO</code> 75 dentro da seção crítica; sem o protocolo, um <code>hackbench</code> poderia preemptá-lo ali e bloquear (b) e (i) sem limite. (iv) A espera por espaço na fila (<code>can_send</code>) não entra na análise, porque a fila comporta a execução inteira (decisão 3).</p>
 
-<h3>5.5 Latência máxima e comparação com o cyclictest</h3>
-<p>Na execução sem carga, o maior atraso de ativação foi de 569 µs, na tarefa de dinâmica (prioridade 90, período de 1 ms). Ele ocorreu em três ativações consecutivas, próximas de <i>t</i> = 19,1 s (135, 414 e 569 µs), enquanto a média foi de 4 µs. O tempo de computação dessas ativações permaneceu normal (≈ 0,4 µs), o que indica que o atraso ocorreu <b>antes</b> do início da execução, e não dentro da tarefa. Com carga, ocorreram eventos semelhantes (até 494 µs) em outros instantes, atingindo todas as tarefas ao mesmo tempo (Figura 5).</p>
-<p>Para isolar a causa, executou-se o <code>cyclictest</code> nas mesmas condições (<code>cyclictest -m -p 90 -i 1000 -a 0 -D 20</code>: <code>SCHED_FIFO</code> com prioridade 90, período de 1 ms, núcleo 0, memória travada, 20 s). Ele mediu latência mínima de 1 µs, média de 2 µs e <b>máxima de 694 µs</b>, mesmo com os estados de economia de energia desabilitados (<code>/dev/cpu_dma_latency</code> = 0). Portanto, os picos são uma característica da plataforma (interrupções de gerenciamento do <em>firmware</em> ou seções não-preemptíveis do kernel ou de <em>drivers</em>), e não do programa, cuja latência máxima ficou abaixo da referência do <code>cyclictest</code>. Mesmo somando esse atraso, nenhum deadline foi perdido.</p>
+<h3>5.5 Latência e comparação com o cyclictest</h3>
+<p>O <code>cyclictest</code> mede a latência de ativação de uma única <em>thread</em> periódica. Ele foi executado nas mesmas condições da tarefa (a): <code>SCHED_FIFO</code> com prioridade 90, período de 1 ms, núcleo 0 e memória travada (<code>cyclictest -m -p 90 -i 1000 -a 0 -D 60</code>), sem carga, por 60 s. Por padrão, ele escreve 0 em <code>/dev/cpu_dma_latency</code>, o que impede o processador de entrar em C-states com tempo de saída maior que 0 µs. A opção <code>--laptop</code> desativa esse ajuste, como no nosso programa.</p>
+<table>
+<tr><th>Medição (núcleo 0, sem carga)</th><th>mín. [µs]</th><th>média [µs]</th><th>máx. [µs]</th></tr>
+<tr><td class="l"><code>cyclictest</code>, C-states bloqueados (padrão)</td><td>1</td><td>1</td><td>37</td></tr>
+<tr><td class="l"><code>cyclictest --laptop</code>, C-states livres</td><td>1</td><td>7</td><td>42</td></tr>
+<tr><td class="l">Tarefa (a) do projeto (<i>J</i>, Tabela 4)</td><td>1,5</td><td>10,2</td><td>52,8</td></tr>
+</table>
+<p class="cap">Tabela 6 — Latência de ativação: <code>cyclictest</code> × tarefa (a).</p>
+<p>A comparação justa é só com a tarefa (a), a de maior prioridade: o <i>J</i> das demais inclui a espera pelas tarefas de prioridade maior liberadas no mesmo instante, o que o <code>cyclictest</code> não tem. Liberar os C-states multiplica por 7 a latência média do <code>cyclictest</code> (de 1 para 7 µs), mas quase não muda o máximo (de 37 para 42 µs). Os tempos de saída dos C-states desta CPU, lidos em <code>/sys/devices/system/cpu/cpu0/cpuidle</code>, são de 2 µs (C1E), 220 µs (C6), 280 µs (C8) e 680 µs (C10); como esses valores são declarados pelo <em>driver</em> como piores casos, os despertares típicos são bem mais rápidos. A latência de (a), com média de 10 µs e máximo de 53 µs, é da mesma ordem que a do <code>cyclictest --laptop</code>; a diferença restante vem do trabalho que o programa faz antes de ler o relógio e da troca de contexto entre as nove tarefas. Isso confirma que a latência do programa é dominada pela plataforma e pelo gerenciamento de energia, e não pelo código.</p>
+<p>Numa execução anterior (06/12, com o mesmo programa ainda sem o protocolo de teto), apareceram picos isolados de até ~570 µs, que atingiam todas as tarefas no mesmo instante, e um <code>cyclictest</code> de 20 s registrou um máximo de 694 µs mesmo com os C-states bloqueados. Esses picos não se repetiram nas três execuções do <code>cyclictest</code> feitas depois (máximos de 15, 37 e 42 µs) nem nas medições deste relatório. São, portanto, eventos raros da plataforma, de causa não identificada (por exemplo, interrupções de gerenciamento do <em>firmware</em>). Mesmo com eles, nenhum deadline foi perdido.</p>
 
 <h3>5.6 Um núcleo × todos os núcleos</h3>
-<p>Numa execução anterior (06/12), com as <em>threads</em> livres para usar todos os 12 núcleos lógicos, também não houve deadlines perdidos, e a análise com os tempos medidos nessa execução deu <i>U</i> ≈ 0,046 e tempo de resposta máximo de 110 µs. No entanto, o erro de posição após 5 s foi de <b>1,71 m (máximo) e 0,58 m (médio)</b>, contra 0,17 m e 0,12 m com um núcleo.</p>
-<p>A causa é a perda da precedência entre as tarefas de mesmo período. As tarefas de 10 ms acordam todas no mesmo instante <i>t</i><sub>0</sub> + <i>k</i>·10 ms. Num núcleo só, a prioridade as executa em ordem, (b) → (f) → (g) → (h), e cada uma lê o valor que a anterior <b>acabou</b> de escrever. Em núcleos diferentes, elas executam em paralelo, e cada uma lê o valor do período <b>anterior</b>. Isso soma cerca de 20 ms de atraso entre medir <i>x</i> e calcular <i>u<sub>r</sub></i>. Uma simulação com esse atraso de <em>pipeline</em> reproduz o erro máximo medido (1,74 m), e o efeito é maior justamente na inversão de sentido em <i>t</i> = 10 s, a manobra mais exigente.</p>
-<p>A conclusão é que <b>a prioridade do <code>SCHED_FIFO</code> ordena a execução apenas dentro de cada núcleo</b>. Num sistema multinúcleo, a ordem implícita do fluxo de dados se perde, mesmo sem nenhum deadline perdido. Soluções possíveis (não implementadas) são fixar todas as <em>threads</em> RT num mesmo núcleo (<code>pthread_attr_setaffinity_np</code>), usar deslocamentos de fase na liberação ou sincronizar explicitamente a cadeia (b) → (f) → (g) → (h). Com todos os núcleos, o <i>C</i> máximo também foi cerca de 3 vezes maior (11 a 16 µs nas tarefas de 1 e 2 ms), efeito provável de migração entre núcleos e perda de cache, e o <i>J</i> máximo chegou a 841 µs.</p>
+<p>Com as <em>threads</em> livres para usar todos os 12 núcleos lógicos (sem <code>taskset</code>), também não houve deadlines perdidos, sem e com carga. A RTA com os tempos dessa execução dá <i>U</i> ≈ 0,113 e tempo de resposta máximo de 348 µs. No entanto, o erro de posição após 5 s foi de <b>1,73 m (máximo) e 0,31 m (médio)</b>, contra 0,17 m e 0,12 m com um núcleo (Figura 6). Diferente do caso de um núcleo, as trajetórias sem e com carga não foram idênticas (diferença máxima de 0,31 m), porque a ordem de execução entre núcleos varia de uma execução para outra.</p>
+<p class="center"><img src="figures/trajectory_all_cores.png" style="width:8cm" alt="Trajetória com todos os núcleos"></p>
+<p class="cap">Figura 6 — Trajetória com todos os núcleos, sem carga: depois da inversão em <i>t</i> = 10 s, o robô faz uma laçada fora do círculo antes de retomar a referência.</p>
+<p>A causa é a perda da precedência entre as tarefas de mesmo período. As tarefas de 10 ms acordam todas no mesmo instante <i>t</i><sub>0</sub> + <i>k</i>·10 ms. Num núcleo só, a prioridade as executa em ordem, (b) → (f) → (g) → (h), e cada uma lê o valor que a anterior <b>acabou</b> de escrever. Em núcleos diferentes, elas executam em paralelo, e cada uma lê o valor do período <b>anterior</b>. Isso soma cerca de 20 ms de atraso entre medir <i>x</i> e calcular <i>u<sub>r</sub></i>. Uma simulação com esse atraso de <em>pipeline</em> reproduz o erro máximo medido (1,74 m), e o efeito é maior justamente na inversão de sentido em <i>t</i> = 10 s, a manobra mais exigente: na Figura 6, o robô sai do círculo e só o retoma depois de uma volta larga.</p>
+<p>A conclusão é que <b>a prioridade do <code>SCHED_FIFO</code> ordena a execução apenas dentro de cada núcleo</b>. Num sistema multinúcleo, a ordem implícita do fluxo de dados se perde, mesmo sem nenhum deadline perdido; o protocolo de teto também não a recupera, porque, com vários núcleos, subir de prioridade não impede que outra tarefa execute em paralelo. Soluções possíveis (não implementadas) são fixar todas as <em>threads</em> RT num mesmo núcleo (<code>pthread_attr_setaffinity_np</code>), usar deslocamentos de fase na liberação ou sincronizar explicitamente a cadeia (b) → (f) → (g) → (h). Com todos os núcleos, o <i>C</i> máximo também foi maior (até 52 µs, contra 30 µs num núcleo), efeito provável de migração entre núcleos e perda de <em>cache</em>, e o <i>J</i> máximo chegou a 119 µs.</p>
 
 <h2>6. Conclusão</h2>
-<p>O sistema de nove tarefas de tempo real cumpriu todos os deadlines, sem e com carga, tanto num núcleo quanto em vários, com utilização inferior a 1 %. A análise de tempo de resposta confirma a escalonabilidade com folga, mesmo considerando a inversão de prioridade dos semáforos comuns. Com a precedência respeitada (um núcleo), o controle segue a referência com erro médio de 0,12 m, valor coerente com a lei de controle (<i>e</i> ≈ 1/γ<sub>1</sub> para 1 m/s) e com a simulação das mesmas equações.</p>
-<p>As principais lições foram: (i) a liberação síncrona é necessária para evitar a rajada de ativações e o <em>windup</em> dos integradores; (ii) ângulos precisam ser normalizados antes de entrar nas leis de controle; (iii) medir o tempo de computação com o relógio de CPU da <em>thread</em>, e não com o relógio monotônico, evita inflar o WCET; (iv) em multinúcleo, prioridade não implica ordem de execução; (v) a latência máxima é dominada pela plataforma, como confirmado pelo <code>cyclictest</code>.</p>
-<p>Limitações: não foi implementado protocolo de teto (o bloqueio pelo logger não-RT é, em tese, ilimitado); as leis de controle não têm saturação, e a velocidade inicial pedida (19 m/s) não seria realizável num robô real; a manobra de inversão em <i>t</i> = 10 s é sensível a atrasos na malha de pose; e θ não converge para θ<sub><i>r</i></sub>, por definição da referência.</p>
+<p>O sistema de nove tarefas de tempo real cumpriu todos os deadlines, sem e com carga, tanto num núcleo quanto em vários, com utilização de 6 % num núcleo. A exclusão mútua com semáforos foi completada com o protocolo de teto imediato, emulado para funcionar também com o logger não-RT, e a análise de tempo de resposta com o bloqueio do ICPP confirma a escalonabilidade com folga (maior resposta calculada de 220 µs para um deadline mínimo de 1 ms). Com a precedência respeitada (um núcleo), o controle segue a referência com erro médio de 0,12 m, valor coerente com a lei de controle (<i>e</i> ≈ 1/γ<sub>1</sub> para 1 m/s) e com a simulação das mesmas equações.</p>
+<p>As principais lições foram: (i) a liberação síncrona é necessária para evitar a rajada de ativações e o <em>windup</em> dos integradores; (ii) ângulos precisam ser normalizados antes de entrar nas leis de controle; (iii) medir o tempo de computação com o relógio de CPU da <em>thread</em>, e não com o relógio monotônico, evita inflar o WCET; (iv) o protocolo de teto troca um bloqueio ilimitado por um bloqueio limitado a uma seção crítica, ao custo de algumas chamadas de sistema por ativação; (v) em multinúcleo, prioridade não implica ordem de execução; (vi) o gerenciamento de energia do processador pesa mais no <em>jitter</em> do que a carga: sem carga, o núcleo ocioso dorme e responde mais devagar.</p>
+<p>Limitações: o teto emulado custa cerca de 7 µs por ativação nas tarefas que mudam de prioridade; as seções críticas foram limitadas pelo <i>C</i> inteiro na análise, o que a torna pessimista; as leis de controle não têm saturação, e a velocidade inicial pedida (19 m/s) não seria realizável num robô real; a manobra de inversão em <i>t</i> = 10 s é sensível a atrasos na malha de pose; e θ não converge para θ<sub><i>r</i></sub>, por definição da referência.</p>
 
 <h2>Anexo A — Arquivos fonte entregues</h2>
 <ul>
@@ -204,6 +237,26 @@ Dezembro de 2026</p>
 <li><code>lib_calculus/</code>: <code>derivate.c</code>, <code>next_x.c</code>, <code>inv_matrix.c</code>, <code>f_u.c</code>, <code>wrap_angle.c</code>; <code>lib_buffer/buffer.c</code></li>
 <li>Makefiles (raiz, <code>lab/</code>, <code>lib_rt_tasks/</code>, <code>lib_calculus/</code>, <code>lib_buffer/</code>); <code>lab/run_experiments.sh</code> e <code>lab/plot_project.py</code></li>
 </ul>
+
+<h2>Anexo B — Scripts de medição e análise</h2>
+<p>Os resultados deste relatório foram gerados por dois scripts, para que todas as medições sejam reproduzíveis com um único comando. Os dados brutos ficam em <code>lab/results/one_core/</code> e <code>lab/results/all_cores/</code>.</p>
+<p><b><code>lab/run_experiments.sh</code> (Bash) — itens 5 e 6.</b> Recebe opcionalmente a lista de núcleos (<code>./run_experiments.sh 0</code> para o núcleo 0; sem argumento, todos). Ele:</p>
+<ol>
+<li>confere se o <code>hackbench</code> está instalado e pede a senha do <code>sudo</code> uma única vez (<code>sudo -v</code>), antes das medições;</li>
+<li>executa <code>sudo [taskset -c N] ./main noload</code>. O <code>taskset</code> fixa a máscara de núcleos do processo, herdada por todas as <em>threads</em> criadas pelo <code>main</code>. A saída do display é gravada em <code>noload_display.txt</code>;</li>
+<li>em paralelo, uma função espera 5 s e grava a saída de <code>ps -axHo pid,policy,ni,pri,rtprio,pcpu,psr,cmd</code>, filtrada para as linhas do <code>./main</code>, em <code>noload_ps.txt</code> (item 6). A espera garante que todas as <em>threads</em> já existam;</li>
+<li>inicia um laço de <code>hackbench -g 10 -l 10000</code> em segundo plano, com a mesma máscara de núcleos (senão a carga não competiria com as tarefas RT), espera 2 s para a carga se estabelecer e repete o passo 2 com o prefixo <code>load</code>. Ao final, encerra o laço e os <code>hackbench</code> restantes;</li>
+<li>devolve os arquivos ao usuário (<code>chown</code>, já que o <code>main</code> roda como root) e chama <code>python3 plot_project.py noload load</code>.</li>
+</ol>
+<p><b><code>lab/plot_project.py</code> (Python, pandas e matplotlib) — itens 4, 5 e 7.</b> Lê os arquivos gravados pelo <code>main</code>: <code>&lt;prefixo&gt;_y.dat</code> (<i>t</i>, <i>y</i>, <i>u</i>; tarefa b), <code>&lt;prefixo&gt;_x_r.dat</code> (<i>t</i>, <i>x<sub>r</sub></i>; tarefa i) e <code>&lt;prefixo&gt;_timing_&lt;tarefa&gt;.dat</code> (<i>k</i>, <i>J</i>, <i>C</i>, <i>R</i> de cada ativação). As principais funções são:</p>
+<ul>
+<li><code>plot_trajectory</code> e <code>plot_y_k</code>: Figuras 2 e 3. Os ângulos são mostrados normalizados em (−π, π], a mesma normalização usada pelo controle;</li>
+<li><code>tracking_error</code>: distância entre o robô e a referência. Cada amostra de <i>y</i> é comparada com o último valor de referência publicado (<code>merge_asof</code>), que é o valor que o controle realmente usava naquele instante;</li>
+<li><code>statistics_table</code>: média, variância (amostral), desvio, mínimo e máximo de <i>C</i> e <i>J</i> por tarefa e cenário, e o número de deadlines perdidos (<i>R</i> &gt; <i>T</i>) — Tabelas 3 e 4;</li>
+<li><code>plot_comp_time</code> e <code>plot_jitter</code>: Figuras 4 e 5;</li>
+<li><code>response_time_analysis</code>: Tabela 5. Usa uma tabela com período, prioridade e semáforos de cada tarefa, a mesma do código C. O WCET é o maior <i>C</i> medido entre os dois cenários. Os tetos são calculados a partir dessa tabela (maior prioridade entre os usuários de cada semáforo), e <i>B</i><sub>icpp</sub> e <i>B</i><sub>plain</sub> seguem as regras da seção 5.4. A equação de <i>R<sub>i</sub></i> é iterada a partir de <i>C<sub>i</sub></i> + <i>B<sub>i</sub></i> até convergir ou passar do deadline.</li>
+</ul>
+<p>As tabelas são gravadas em <code>figures/timing_statistics.csv</code> e <code>figures/rta.csv</code>. Para a seção 5.5, o <code>cyclictest</code> foi executado à parte: <code>sudo cyclictest -m -p 90 -i 1000 -a 0 -D 60 -q</code>, com e sem <code>--laptop</code> (saídas em <code>lab/results/cyclictest/</code>).</p>
 
 </body>
 </html>

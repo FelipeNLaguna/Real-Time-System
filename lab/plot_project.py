@@ -9,6 +9,7 @@ Produces in ./figures:
     trajectory.png      y(k) in the plane with the reference (item 4)
     y_k.png             y(k), x_r(t) and y_r(t) along the time (item 4)
     comp_time.png       computation time of each task, no load x with load
+    jitter.png          activation jitter of (a), (b) and (i) along the time (log scale)
     timing_statistics.csv
 and prints:
     item 5: mean, var, std, min and max of the computation time and of the
@@ -168,6 +169,26 @@ def plot_comp_time(scenarios):
     save(fig, "comp_time.png")
 
 
+def plot_jitter(scenarios):
+    """Activation jitter along the time of one task of each period group."""
+    selected = [("a_dynamics", "(a) dynamics"), ("b_kinematics", "(b) kinematics"),
+                ("i_x_r", "(i) reference")]
+    periods = dict((t[0], t[1]) for t in TASKS)
+    fig, axes = plt.subplots(len(selected), 1, figsize=(8, 6), sharex=True)
+    order = sorted(scenarios, key=lambda s: s != "no load")
+    for ax, (name, label) in zip(axes, selected):
+        for scenario in order:
+            df = scenarios[scenario][name]
+            ax.plot(df["k"] * periods[name] / 1000, df["latency_us"], linewidth=0.5,
+                    color=SCENARIO_STYLE[scenario]["color"], label=scenario)
+        ax.set_yscale("log")
+        ax.set_ylabel("J [µs]")
+        ax.set_title(f"{label}, T = {periods[name]:g} ms", loc="left", fontsize=9)
+    axes[0].legend(loc="upper right", fontsize=8)
+    axes[-1].set_xlabel("t [s]")
+    save(fig, "jitter.png")
+
+
 def response_time_analysis(wcet_us):
     """R = C + B + sum over higher (or equal) priority j of ceil(R / T_j) * C_j.
 
@@ -259,6 +280,7 @@ def main():
     print(table.round(2).to_string())
     table.round(3).to_csv(os.path.join(OUTPUT_DIR, "timing_statistics.csv"))
     plot_comp_time(scenarios)
+    plot_jitter(scenarios)
 
     # item 7: WCET = largest computation time measured in any scenario
     wcet_us = {name: max(data[name]["comp_us"].max() for data in scenarios.values())

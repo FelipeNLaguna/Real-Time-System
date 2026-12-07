@@ -106,8 +106,14 @@ herdadas do lab 7: liberação síncrona (t0 no futuro) não feita; medição co
     220 µs, C8 280 µs, C10 680 µs). Hipótese para os picos antigos de ~575 µs; o aluno
     decidiu **não** mexer no `main` (`/dev/cpu_dma_latency`). Teste sugerido: cyclictest
     com e sem `--laptop`.
-  - **Falta:** atualizar o relatório (decisão 7, RTA com `B_icpp`, seções 5.5 e 5.6, figuras
-    novas), commit, apresentação.
+  - **Relatório atualizado** (`docs/report/relatorio.pdf`, 14 páginas com os anexos): seção
+    3.4 (ICPP), decisão 7, tabelas de `results/one_core`, RTA com `B_icpp`, 5.5 com o
+    cyclictest (C-states bloqueados: média 1 µs, máx. 37 µs; `--laptop`: média 7 µs, máx.
+    42 µs → os C-states explicam a média, não picos; os ~570 µs de 06/12 não se repetiram),
+    5.6 com a Figura 6 (todos os núcleos) e Anexo B (scripts). `plot_jitter` entrou no
+    `plot_project.py`. Capa preenchida.
+  - **Falta:** entregar no Moodle até 10/12 e preparar a apresentação (ver "perguntas
+    prováveis" no `prj-tickets.md`). Avisado: o aluno decide se declara o uso de IA.
 
 - 06/12: **relatório:** o esboço e o handoff estão em `docs/prj-report-outline.md`. Um
   Claude no PC do lab termina o relatório a partir dele, sem mexer no código.
