@@ -16,6 +16,7 @@ void *gen_v_cmd_2(void *data_t_v_cmd_2){
     struct timespec start_mono;
     struct timespec start_cpu;
     int ret_clk_n;
+    struct sched_backup old_sched; // scheduling before the ceiling (ICPP)
 
     double integrate_v_cmd_2 = 0; // I(k): kept between activations
     double u_2;
@@ -37,25 +38,25 @@ void *gen_v_cmd_2(void *data_t_v_cmd_2){
         }
 
 //***************************Critical************************************************
-        if(sem_wait_retry(&data_v_cmd_2->cs_u->sem_variable_u) == -1){
-            perror("gen_v_cmd_2: sem_wait cs_u");
+        if(cs_enter(&data_v_cmd_2->cs_u->sem_variable_u, CEIL_U, &old_sched) == -1){
+            perror("gen_v_cmd_2: cs_enter cs_u");
             return (void *)(intptr_t)1;
         }
         u_2 = data_v_cmd_2->cs_u->u_rt[1];
-        if(sem_post(&data_v_cmd_2->cs_u->sem_variable_u) < 0){
-            perror("gen_v_cmd_2: sem_post cs_u");
+        if(cs_exit(&data_v_cmd_2->cs_u->sem_variable_u, &old_sched) == -1){
+            perror("gen_v_cmd_2: cs_exit cs_u");
             return (void *)(intptr_t)1;
         }
 //*********************************************************************************
 
 //***************************Critical************************************************
-        if(sem_wait_retry(&data_v_cmd_2->cs_u_r->sem_u_r) == -1){
-            perror("gen_v_cmd_2: sem_wait cs_u_r");
+        if(cs_enter(&data_v_cmd_2->cs_u_r->sem_u_r, CEIL_U_R, &old_sched) == -1){
+            perror("gen_v_cmd_2: cs_enter cs_u_r");
             return (void *)(intptr_t)1;
         }
         u_r_2 = data_v_cmd_2->cs_u_r->u_r[1];
-        if(sem_post(&data_v_cmd_2->cs_u_r->sem_u_r) < 0){
-            perror("gen_v_cmd_2: sem_post cs_u_r");
+        if(cs_exit(&data_v_cmd_2->cs_u_r->sem_u_r, &old_sched) == -1){
+            perror("gen_v_cmd_2: cs_exit cs_u_r");
             return (void *)(intptr_t)1;
         }
 //*********************************************************************************
@@ -66,13 +67,13 @@ void *gen_v_cmd_2(void *data_t_v_cmd_2){
         integrate_v_cmd_2 += e_2 * T_PI_S;
 
 //***************************Critical************************************************
-        if(sem_wait_retry(&data_v_cmd_2->cs_v_cmd_2->sem_v_cmd_2) == -1){
-            perror("gen_v_cmd_2: sem_wait cs_v_cmd_2");
+        if(cs_enter(&data_v_cmd_2->cs_v_cmd_2->sem_v_cmd_2, CEIL_V_CMD_2, &old_sched) == -1){
+            perror("gen_v_cmd_2: cs_enter cs_v_cmd_2");
             return (void *)(intptr_t)1;
         }
         data_v_cmd_2->cs_v_cmd_2->v_cmd_2 = v_cmd_2;
-        if(sem_post(&data_v_cmd_2->cs_v_cmd_2->sem_v_cmd_2) < 0){
-            perror("gen_v_cmd_2: sem_post cs_v_cmd_2");
+        if(cs_exit(&data_v_cmd_2->cs_v_cmd_2->sem_v_cmd_2, &old_sched) == -1){
+            perror("gen_v_cmd_2: cs_exit cs_v_cmd_2");
             return (void *)(intptr_t)1;
         }
 //*********************************************************************************

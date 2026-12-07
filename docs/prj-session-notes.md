@@ -1,6 +1,6 @@
 # Projeto final — notas de sessão (tutor)
 
-Última atualização: 2026-11-23. Ler **antes** de qualquer coisa ao retomar.
+Última atualização: 2026-12-07. Ler **antes** de qualquer coisa ao retomar.
 O jeito de trabalhar (senior/junior por tickets, estilo de review, regras)
 continua o de `docs/lab5-session-notes.md`, seção "Como trabalhamos".
 Estado final do lab 7 (base do projeto): `docs/lab7-session-notes.md`.
@@ -89,6 +89,25 @@ herdadas do lab 7: liberação síncrona (t0 no futuro) não feita; medição co
 | PRJ-07 | relatório | — |
 
 ## Estado
+
+- 07/12: **protocolo de teto (ICPP) implementado**, a pedido do aluno. O professor só
+  proibiu o `trywait`; a exclusão mútua continua com `sem_wait`.
+  - **Como:** `cs_enter`/`cs_exit` em `rt_utils.c` sobem a thread para `SCHED_FIFO` no
+    teto antes do `sem_wait` e restauram o escalonamento depois do `sem_post`. Os tetos
+    (`CEIL_*`) estão em `rt_tasks.h`. Detalhes e justificativas: `prj-tickets.md`, PRJ-08.
+  - **Por que não `PTHREAD_PRIO_PROTECT`:** testado; numa thread `SCHED_OTHER` o
+    `pthread_mutex_lock` devolve `EINVAL`, e o logger tem de ser tarefa normal (enunciado).
+  - **Custo medido** (núcleo 0, sem carga, mesma máquina): C médio de (c) de 0,97 para
+    8,28 µs (chamadas `sched_setscheduler`). Erro de trajetória idêntico (0,173/0,122 m).
+  - **RTA:** `B_single` virou `B_icpp` (bloqueio por teto ≥ prioridade, mesmo sem
+    compartilhar o semáforo). Tudo escalonável: U = 0,062, maior R = 220 µs (1 núcleo).
+  - **Medições novas** em `lab/results/one_core` e `lab/results/all_cores` (0 deadlines
+    perdidos). Com carga, C e J ficam **menores**: governador `powersave` e C-states (C6
+    220 µs, C8 280 µs, C10 680 µs). Hipótese para os picos antigos de ~575 µs; o aluno
+    decidiu **não** mexer no `main` (`/dev/cpu_dma_latency`). Teste sugerido: cyclictest
+    com e sem `--laptop`.
+  - **Falta:** atualizar o relatório (decisão 7, RTA com `B_icpp`, seções 5.5 e 5.6, figuras
+    novas), commit, apresentação.
 
 - 06/12: **relatório:** o esboço e o handoff estão em `docs/prj-report-outline.md`. Um
   Claude no PC do lab termina o relatório a partir dele, sem mexer no código.

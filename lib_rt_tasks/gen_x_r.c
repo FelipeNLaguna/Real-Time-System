@@ -21,6 +21,7 @@ void *gen_x_r(void *data_t_x_r){
     struct timespec start_mono;
     struct timespec start_cpu;
     int ret_clk_n;
+    struct sched_backup old_sched; // scheduling before the ceiling (ICPP)
 
     int64_t k = 0;  // activation number: t = k * T (nominal time of the release)
     double t;
@@ -52,15 +53,15 @@ void *gen_x_r(void *data_t_x_r){
         }
 
 //***************************Critical************************************************
-        if(sem_wait_retry(&data_x_r->cs_x_r->sem_x_r) == -1){
-            perror("gen_x_r: sem_wait cs_x_r");
+        if(cs_enter(&data_x_r->cs_x_r->sem_x_r, CEIL_X_R, &old_sched) == -1){
+            perror("gen_x_r: cs_enter cs_x_r");
             return (void *)(intptr_t)1;
         }
         data_x_r->cs_x_r->x_r[0] = x_r[0];
         data_x_r->cs_x_r->x_r[1] = x_r[1];
         data_x_r->cs_x_r->x_r[2] = x_r[2];
-        if(sem_post(&data_x_r->cs_x_r->sem_x_r) < 0){
-            perror("gen_x_r: sem_post cs_x_r");
+        if(cs_exit(&data_x_r->cs_x_r->sem_x_r, &old_sched) == -1){
+            perror("gen_x_r: cs_exit cs_x_r");
             return (void *)(intptr_t)1;
         }
 //*********************************************************************************
@@ -78,17 +79,17 @@ void *gen_x_r(void *data_t_x_r){
             perror("gen_x_r: sem_wait can_send");
             return (void *)(intptr_t)1;
         }
-        if(sem_wait_retry(&data_x_r->cs_buffer->sem_buffer) == -1){
-            perror("gen_x_r: sem_wait sem_buffer");
+        if(cs_enter(&data_x_r->cs_buffer->sem_buffer, CEIL_BUFFER, &old_sched) == -1){
+            perror("gen_x_r: cs_enter sem_buffer");
             return (void *)(intptr_t)1;
         }
         if(buffer_append(&log_x_r, &data_x_r->cs_buffer->buf) < 0){
             fprintf(stderr, "gen_x_r: buffer_append\n");
-            sem_post(&data_x_r->cs_buffer->sem_buffer);
+            cs_exit(&data_x_r->cs_buffer->sem_buffer, &old_sched);
             return (void *)(intptr_t)1;
         }
-        if(sem_post(&data_x_r->cs_buffer->sem_buffer) < 0){
-            perror("gen_x_r: sem_post sem_buffer");
+        if(cs_exit(&data_x_r->cs_buffer->sem_buffer, &old_sched) == -1){
+            perror("gen_x_r: cs_exit sem_buffer");
             return (void *)(intptr_t)1;
         }
         if(sem_post(&data_x_r->cs_buffer->can_save) < 0){

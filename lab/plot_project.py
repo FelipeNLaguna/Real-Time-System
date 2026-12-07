@@ -172,33 +172,43 @@ def response_time_analysis(wcet_us):
     """R = C + B + sum over higher (or equal) priority j of ceil(R / T_j) * C_j.
 
     B (blocking) is computed in two ways:
-      B_single: one critical section of a lower priority task that shares a
-                semaphore with this task. It is the bound of a ceiling protocol.
-                The critical section is bounded by the whole C of the task.
-      B_plain:  with plain semaphores (what the code uses), while the lower task
-                holds the semaphore, the tasks with priority between the two can
-                preempt it (priority inversion), so their C is added too.
-    The logger is not real time but shares the log queue with (b) and (i): its
-    critical section (one buffer_take) is counted as 10 µs.
+      B_icpp:   what the code uses, the Immediate Ceiling Priority Protocol. The
+                ceiling of a semaphore is the highest priority of its users. Task i
+                can be blocked once, by one critical section of a lower priority
+                task (or of the logger) on a semaphore whose ceiling is >= the
+                priority of i, even if i does not use that semaphore. The critical
+                section is bounded by the whole C of the task.
+      B_plain:  for comparison, plain semaphores without a protocol: while the
+                lower task holds the semaphore, the tasks with priority between
+                the two can preempt it (priority inversion), so their C is added too.
+    The logger is not real time but uses the log queue (raised to its ceiling
+    inside the critical section): its critical section (one buffer_take) is
+    counted as 10 µs.
     """
     logger_cs_us = 10.0
+    ceiling = {}
+    for _, _, prio_t, resources_t in TASKS:
+        for res in resources_t:
+            ceiling[res] = max(ceiling.get(res, 0), prio_t)
     results = []
     for i, (name, period, prio, resources) in enumerate(TASKS):
         lower = [t for t in TASKS[i + 1:] if t[2] < prio]
         sharing = [t for t in lower if t[3] & resources]
-        b_single = max([wcet_us[t[0]] for t in sharing], default=0.0)
+        b_icpp = max([wcet_us[t[0]] for t in lower
+                      if any(ceiling[res] >= prio for res in t[3])], default=0.0)
+        if ceiling["buffer"] >= prio:
+            b_icpp = max(b_icpp, logger_cs_us)
         b_plain = 0.0
         for t in sharing:
             between = [m for m in TASKS if t[2] < m[2] < prio]
             b_plain = max(b_plain, wcet_us[t[0]] + sum(wcet_us[m[0]] for m in between))
         if "buffer" in resources:
             between = [m for m in TASKS if m[2] < prio]
-            b_single = max(b_single, logger_cs_us)
             b_plain = max(b_plain, logger_cs_us + sum(wcet_us[m[0]] for m in between))
 
         higher = [t for t in TASKS if t[2] >= prio and t[0] != name]
         row = {"task": name, "T_ms": period, "prio": prio, "C_us": wcet_us[name]}
-        for label, blocking in (("single", b_single), ("plain", b_plain)):
+        for label, blocking in (("icpp", b_icpp), ("plain", b_plain)):
             r = wcet_us[name] + blocking
             while True:
                 new_r = wcet_us[name] + blocking + sum(

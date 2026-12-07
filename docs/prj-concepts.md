@@ -161,7 +161,10 @@ esvaziar.
   - Com o próprio pthread, é um mutex com `PTHREAD_PRIO_PROTECT`.
   - Se ele não puder, emular o ICPP: a tarefa sobe para a prioridade-teto antes de entrar na
     seção crítica e desce ao sair.
-- ⚠️ **Pendente:** confirmar com o professor se o mutex com `PTHREAD_PRIO_PROTECT` é permitido.
+- **Resolvido (07/12):** o professor só proibiu o `trywait`. Foi implementado o ICPP
+  emulado sobre os semáforos (`cs_enter`/`cs_exit`). O `PTHREAD_PRIO_PROTECT` foi
+  descartado: numa thread `SCHED_OTHER` (o logger) o lock devolve `EINVAL`. Ver
+  `prj-tickets.md`, PRJ-08.
 - **Uma seção crítica não impede preempção.** O semáforo só impede que *outra tarefa entre na
   mesma seção*.
 

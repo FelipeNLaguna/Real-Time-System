@@ -16,6 +16,7 @@ void *new_gen_u(void *data_t_u){
     struct timespec start_mono;
     struct timespec start_cpu;
     int ret_clk_n;
+    struct sched_backup old_sched; // scheduling before the ceiling (ICPP)
 
     double u[2] = {0.0, 0.0}; // state of the task: it is kept between activations
     double tau[2];
@@ -36,14 +37,14 @@ void *new_gen_u(void *data_t_u){
         }
 
 //***************************Critical************************************************
-        if(sem_wait_retry(&data_u->cs_torque->sem_torque) == -1){
-            perror("new_gen_u: sem_wait cs_torque");
+        if(cs_enter(&data_u->cs_torque->sem_torque, CEIL_TORQUE, &old_sched) == -1){
+            perror("new_gen_u: cs_enter cs_torque");
             return (void *)(intptr_t)1;
         }
         tau[0] = data_u->cs_torque->torque[0];
         tau[1] = data_u->cs_torque->torque[1];
-        if(sem_post(&data_u->cs_torque->sem_torque) < 0){
-            perror("new_gen_u: sem_post cs_torque");
+        if(cs_exit(&data_u->cs_torque->sem_torque, &old_sched) == -1){
+            perror("new_gen_u: cs_exit cs_torque");
             return (void *)(intptr_t)1;
         }
 //*********************************************************************************
@@ -56,14 +57,14 @@ void *new_gen_u(void *data_t_u){
         }
 
 //***************************Critical************************************************
-        if(sem_wait_retry(&data_u->cs_u->sem_variable_u) == -1){
-            perror("new_gen_u: sem_wait cs_u");
+        if(cs_enter(&data_u->cs_u->sem_variable_u, CEIL_U, &old_sched) == -1){
+            perror("new_gen_u: cs_enter cs_u");
             return (void *)(intptr_t)1;
         }
         data_u->cs_u->u_rt[0] = u[0];
         data_u->cs_u->u_rt[1] = u[1];
-        if(sem_post(&data_u->cs_u->sem_variable_u) < 0){
-            perror("new_gen_u: sem_post cs_u");
+        if(cs_exit(&data_u->cs_u->sem_variable_u, &old_sched) == -1){
+            perror("new_gen_u: cs_exit cs_u");
             return (void *)(intptr_t)1;
         }
 //*********************************************************************************

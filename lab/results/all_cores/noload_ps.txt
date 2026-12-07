@@ -1,0 +1,16 @@
+    PID POL  NI PRI RTPRIO %CPU PSR CMD
+  18334 TS    0  19      -  0.0  10 sudo ./main noload
+  18336 TS    0  19      -  0.0   3 sudo ./main noload
+  18337 TS    0  19      -  0.0   4 ./main noload
+  18337 FF    - 130     90  0.8   9 ./main noload
+  18337 FF    - 125     85  1.8  10 ./main noload
+  18337 FF    - 120     80  1.0   1 ./main noload
+  18337 FF    - 120     80  1.0   4 ./main noload
+  18337 FF    - 115     75  0.2   0 ./main noload
+  18337 FF    - 110     70  0.2   6 ./main noload
+  18337 FF    - 105     65  0.2   3 ./main noload
+  18337 FF    - 100     60  0.2   2 ./main noload
+  18337 FF    -  95     55  0.0   7 ./main noload
+  18337 TS    0  19      -  0.4   5 ./main noload
+  18337 TS    0  19      -  0.0  10 ./main noload
+  18358 TS    0  19      -  0.0   4 grep -E PID|[.]/main

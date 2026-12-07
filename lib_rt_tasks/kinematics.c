@@ -17,6 +17,7 @@ void *kinematics(void *data_t_kin){
     struct timespec start_mono;
     struct timespec start_cpu;
     int ret_clk_n;
+    struct sched_backup old_sched; // scheduling before the ceiling (ICPP)
 
     // x[0] holds the position x_c
     // x[1] holds the position y_c
@@ -41,29 +42,29 @@ void *kinematics(void *data_t_kin){
         }
 
 //***************************Critical************************************************
-        if(sem_wait_retry(&data_kin->cs_u->sem_variable_u) == -1){
-            perror("kinematics: sem_wait cs_u");
+        if(cs_enter(&data_kin->cs_u->sem_variable_u, CEIL_U, &old_sched) == -1){
+            perror("kinematics: cs_enter cs_u");
             return (void *)(intptr_t)1;
         }
         u[0] = data_kin->cs_u->u_rt[0];
         u[1] = data_kin->cs_u->u_rt[1];
-        if(sem_post(&data_kin->cs_u->sem_variable_u) < 0){
-            perror("kinematics: sem_post cs_u");
+        if(cs_exit(&data_kin->cs_u->sem_variable_u, &old_sched) == -1){
+            perror("kinematics: cs_exit cs_u");
             return (void *)(intptr_t)1;
         }
 //*********************************************************************************
 
 //***************************Critical************************************************
         // y = x, eq. (3): the output is the state itself
-        if(sem_wait_retry(&data_kin->cs_x->sem_x) == -1){
-            perror("kinematics: sem_wait cs_x");
+        if(cs_enter(&data_kin->cs_x->sem_x, CEIL_X, &old_sched) == -1){
+            perror("kinematics: cs_enter cs_x");
             return (void *)(intptr_t)1;
         }
         data_kin->cs_x->x[0] = x[0];
         data_kin->cs_x->x[1] = x[1];
         data_kin->cs_x->x[2] = x[2];
-        if(sem_post(&data_kin->cs_x->sem_x) < 0){
-            perror("kinematics: sem_post cs_x");
+        if(cs_exit(&data_kin->cs_x->sem_x, &old_sched) == -1){
+            perror("kinematics: cs_exit cs_x");
             return (void *)(intptr_t)1;
         }
 //*********************************************************************************
@@ -82,17 +83,17 @@ void *kinematics(void *data_t_kin){
             perror("kinematics: sem_wait can_send");
             return (void *)(intptr_t)1;
         }
-        if(sem_wait_retry(&data_kin->cs_buffer->sem_buffer) == -1){
-            perror("kinematics: sem_wait sem_buffer");
+        if(cs_enter(&data_kin->cs_buffer->sem_buffer, CEIL_BUFFER, &old_sched) == -1){
+            perror("kinematics: cs_enter sem_buffer");
             return (void *)(intptr_t)1;
         }
         if(buffer_append(&log_kin, &data_kin->cs_buffer->buf) < 0){
             fprintf(stderr, "kinematics: buffer_append\n");
-            sem_post(&data_kin->cs_buffer->sem_buffer);
+            cs_exit(&data_kin->cs_buffer->sem_buffer, &old_sched);
             return (void *)(intptr_t)1;
         }
-        if(sem_post(&data_kin->cs_buffer->sem_buffer) < 0){
-            perror("kinematics: sem_post sem_buffer");
+        if(cs_exit(&data_kin->cs_buffer->sem_buffer, &old_sched) == -1){
+            perror("kinematics: cs_exit sem_buffer");
             return (void *)(intptr_t)1;
         }
         if(sem_post(&data_kin->cs_buffer->can_save) < 0){

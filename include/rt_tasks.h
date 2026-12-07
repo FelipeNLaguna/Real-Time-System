@@ -4,6 +4,8 @@
 #include <time.h>
 #include <stdint.h>
 #include <semaphore.h>
+#include <pthread.h>
+#include <sched.h>
 #include "buffer.h"
 
 // ************************************ Time ***************************************
@@ -36,6 +38,26 @@
 #define PRIO_X_R     55 // (i)
 
 #define NUM_RT_TASKS 9
+
+// ********************** Priority ceilings (ICPP) ***********************************
+// Immediate Ceiling Priority Protocol: the ceiling of a semaphore is the highest
+// priority among the tasks that use it. A task that enters the critical section is
+// raised to the ceiling, so no other user of the same semaphore can preempt it
+// there. With one core this bounds the blocking to one critical section; with
+// several cores the semaphore is still what guarantees the mutual exclusion.
+#define CEIL_U       PRIO_DYN     // (a), (b), (c), (d), (e)
+#define CEIL_TORQUE  PRIO_DYN     // (a), (c)
+#define CEIL_V_CMD_1 PRIO_TORQUE  // (c), (d)
+#define CEIL_V_CMD_2 PRIO_TORQUE  // (c), (e)
+#define CEIL_U_R     PRIO_PI      // (d), (e), (h)
+#define CEIL_X       PRIO_KIN     // (b), (f)
+#define CEIL_X_R     PRIO_X_BAR   // (f), (i)
+#define CEIL_X_BAR   PRIO_X_BAR   // (f), (g)
+#define CEIL_POLAR   PRIO_POLAR   // (g), (h)
+#define CEIL_BUFFER  PRIO_KIN     // (b), (i), logger (SCHED_OTHER, raised to SCHED_FIFO)
+#define CEIL_END     PRIO_DYN     // all real-time tasks, once at the end
+// sem_display is used only by the logger and the display (both SCHED_OTHER):
+// no real-time task can be blocked by it, so it has no ceiling.
 
 // Names used in the log queue
 #define TASK_KIN 'b'
@@ -235,10 +257,18 @@ extern void *logger(void *data_t_logger);         // (j)
 extern void *display(void *data_t_display);       // (j)
 
 // ********************************* Helpers ****************************************
+// Scheduling of the thread before cs_enter, restored by cs_exit
+struct sched_backup{
+    int policy;
+    struct sched_param param;
+    int raised; // 1 if cs_enter changed the scheduling of the thread
+};
 extern int64_t timespec_to_ns(struct timespec timer);
 extern void timespec_add_ns(struct timespec *timer, long period_nsec);
 
 extern int sem_wait_retry(sem_t *sem);
+extern int cs_enter(sem_t *sem, int ceiling, struct sched_backup *old_sched);
+extern int cs_exit(sem_t *sem, const struct sched_backup *old_sched);
 extern int sleep_until(const struct timespec *next_activation);
 extern int finish_task(struct critical_end *cs_end);
 

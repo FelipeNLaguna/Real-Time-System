@@ -23,6 +23,7 @@ void *gen_torque(void *data_t_torque){
     struct timespec start_mono;
     struct timespec start_cpu;
     int ret_clk_n;
+    struct sched_backup old_sched; // scheduling before the ceiling (ICPP)
 
     double u[2];
     double v[2];
@@ -44,38 +45,38 @@ void *gen_torque(void *data_t_torque){
         }
 
 //***************************Critical************************************************
-        if(sem_wait_retry(&data_torque->cs_u->sem_variable_u) == -1){
-            perror("gen_torque: sem_wait cs_u");
+        if(cs_enter(&data_torque->cs_u->sem_variable_u, CEIL_U, &old_sched) == -1){
+            perror("gen_torque: cs_enter cs_u");
             return (void *)(intptr_t)1;
         }
         u[0] = data_torque->cs_u->u_rt[0];
         u[1] = data_torque->cs_u->u_rt[1];
-        if(sem_post(&data_torque->cs_u->sem_variable_u) < 0){
-            perror("gen_torque: sem_post cs_u");
+        if(cs_exit(&data_torque->cs_u->sem_variable_u, &old_sched) == -1){
+            perror("gen_torque: cs_exit cs_u");
             return (void *)(intptr_t)1;
         }
 //*********************************************************************************
 
 //***************************Critical************************************************
-        if(sem_wait_retry(&data_torque->cs_v_cmd_1->sem_v_cmd_1) == -1){
-            perror("gen_torque: sem_wait cs_v_cmd_1");
+        if(cs_enter(&data_torque->cs_v_cmd_1->sem_v_cmd_1, CEIL_V_CMD_1, &old_sched) == -1){
+            perror("gen_torque: cs_enter cs_v_cmd_1");
             return (void *)(intptr_t)1;
         }
         v[0] = data_torque->cs_v_cmd_1->v_cmd_1;
-        if(sem_post(&data_torque->cs_v_cmd_1->sem_v_cmd_1) < 0){
-            perror("gen_torque: sem_post cs_v_cmd_1");
+        if(cs_exit(&data_torque->cs_v_cmd_1->sem_v_cmd_1, &old_sched) == -1){
+            perror("gen_torque: cs_exit cs_v_cmd_1");
             return (void *)(intptr_t)1;
         }
 //*********************************************************************************
 
 //***************************Critical************************************************
-        if(sem_wait_retry(&data_torque->cs_v_cmd_2->sem_v_cmd_2) == -1){
-            perror("gen_torque: sem_wait cs_v_cmd_2");
+        if(cs_enter(&data_torque->cs_v_cmd_2->sem_v_cmd_2, CEIL_V_CMD_2, &old_sched) == -1){
+            perror("gen_torque: cs_enter cs_v_cmd_2");
             return (void *)(intptr_t)1;
         }
         v[1] = data_torque->cs_v_cmd_2->v_cmd_2;
-        if(sem_post(&data_torque->cs_v_cmd_2->sem_v_cmd_2) < 0){
-            perror("gen_torque: sem_post cs_v_cmd_2");
+        if(cs_exit(&data_torque->cs_v_cmd_2->sem_v_cmd_2, &old_sched) == -1){
+            perror("gen_torque: cs_exit cs_v_cmd_2");
             return (void *)(intptr_t)1;
         }
 //*********************************************************************************
@@ -88,14 +89,14 @@ void *gen_torque(void *data_t_torque){
         tau[1] = f_inv[1][0] * diff[0] + f_inv[1][1] * diff[1];
 
 //***************************Critical************************************************
-        if(sem_wait_retry(&data_torque->cs_torque->sem_torque) == -1){
-            perror("gen_torque: sem_wait cs_torque");
+        if(cs_enter(&data_torque->cs_torque->sem_torque, CEIL_TORQUE, &old_sched) == -1){
+            perror("gen_torque: cs_enter cs_torque");
             return (void *)(intptr_t)1;
         }
         data_torque->cs_torque->torque[0] = tau[0];
         data_torque->cs_torque->torque[1] = tau[1];
-        if(sem_post(&data_torque->cs_torque->sem_torque) < 0){
-            perror("gen_torque: sem_post cs_torque");
+        if(cs_exit(&data_torque->cs_torque->sem_torque, &old_sched) == -1){
+            perror("gen_torque: cs_exit cs_torque");
             return (void *)(intptr_t)1;
         }
 //*********************************************************************************

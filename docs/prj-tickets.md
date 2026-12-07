@@ -281,10 +281,8 @@ e de uma ativação da (g) e o α da seguinte. A versão anterior do header tinh
   desvio, mínimo e máximo de:
   - **C**, o tempo de computação (CPU da thread);
   - **J**, o jitter de ativação, ou seja, o atraso do início em relação a t0 + k·T.
-- **Protocolo de teto:** **não foi implementado.** O professor recomendou só `sem_wait`, e
-  a confirmação sobre o mutex `PTHREAD_PRIO_PROTECT` não veio. A RTA abaixo calcula o
-  bloqueio com e sem o protocolo e mostra que, com os tempos medidos, o sistema é
-  escalonável mesmo sem ele. Isso é argumento para o relatório.
+- **Protocolo de teto:** implementado em 07/12 (ICPP emulado sobre os semáforos), ver
+  PRJ-08.
 
 ---
 
@@ -301,12 +299,14 @@ Itera até convergir ou passar do deadline (D = T).
 - **hp(i)** = tarefas de prioridade maior **ou igual**. A (d) e a (e) interferem uma na
   outra (SCHED_FIFO com a mesma prioridade).
 - **B_i (bloqueio)** é calculado de duas formas:
-  - `B_single`: uma seção crítica de uma tarefa de prioridade menor que compartilha um
-    semáforo com i. É o limite do protocolo de **teto**. Como não medimos a seção crítica
-    sozinha, ela é limitada pelo C inteiro da tarefa, o que é pessimista.
-  - `B_plain`: com semáforo comum, que é o que o código usa. Enquanto a tarefa baixa segura
-    o semáforo, as tarefas de prioridade **intermediária** podem preemptá-la (inversão de
-    prioridade), então o C delas entra no B.
+  - `B_icpp`: o que o código usa (PRJ-08). Uma seção crítica de uma tarefa de prioridade
+    menor (ou do logger) num semáforo cujo **teto** é ≥ à prioridade de i, **mesmo que i
+    não use esse semáforo**. Exemplo: a (h), prioridade 60, não divide nada com a (i), mas
+    quando a (i) entra em `cs_x_r` ela sobe para 70 e a (h) espera. Como não medimos a
+    seção crítica sozinha, ela é limitada pelo C inteiro da tarefa, o que é pessimista.
+  - `B_plain`: para comparação, semáforo comum sem protocolo. Enquanto a tarefa baixa
+    segura o semáforo, as tarefas de prioridade **intermediária** podem preemptá-la
+    (inversão de prioridade), então o C delas entra no B.
   - O logger, que não é RT, divide a fila com a (b) e a (i). A seção crítica dele (um
     `buffer_take`) foi contada como 10 µs.
 - **A RTA vale para 1 core.** Por isso, a execução com `taskset -c 0` é a que valida a
@@ -327,10 +327,10 @@ resposta ficou em ~0,62 ms para T = 50 ms). Refaz com os dados do PC do lab.
 4. **Item 5:** a tabela `timing_statistics.csv`, sem carga × com carga, e o
    `comp_time.png`. Comentar o aumento do máximo e do desvio com hackbench.
 5. **Item 6:** o `noload_ps.txt` e o `load_ps.txt`.
-6. **Item 7:** a tabela `rta.csv` e a explicação do B_single × B_plain.
+6. **Item 7:** a tabela `rta.csv` e a explicação do B_icpp × B_plain.
 7. Decisões: a liberação síncrona (e o bug da rajada que ela resolveu), o `wrap_angle`, a
    estratégia A de medição e o tamanho da fila.
-8. Limitações: não há protocolo de teto, a manobra em t = 10 s é sensível e o θ não
+8. Limitações: o teto emulado custa ~7 µs por ativação, a manobra em t = 10 s é sensível e o θ não
    converge para o θ_r.
 
 ---
@@ -356,4 +356,49 @@ resposta ficou em ~0,62 ms para T = 50 ms). Refaz com os dados do PC do lab.
 - **Pode haver deadlock?** Não. Nenhuma tarefa segura dois semáforos ao mesmo tempo.
 - **Onde há inversão de prioridade?** Em qualquer semáforo dividido entre prioridades
   diferentes. Por exemplo, a (h) segura o `cs_u_r` e a (d) espera; enquanto isso, a (b), a
-  (f) e a (g) podem preemptar a (h). É o `B_plain` da RTA, e o teto resolveria.
+  (f) e a (g) poderiam preemptar a (h). É o `B_plain` da RTA. Com o ICPP, a (h) sobe
+  para 80 dentro do `cs_u_r`, e o bloqueio da (d) fica limitado a uma seção crítica.
+- **Por que emular o ICPP, e não usar `PTHREAD_PRIO_PROTECT`?** O logger tem de ser
+  `SCHED_OTHER` (enunciado), e nele o lock do mutex com teto devolve `EINVAL` (testado).
+- **Quanto custa o teto?** Duas chamadas de sistema por seção crítica (subir e descer),
+  ~7 µs por ativação de (c). A (a) não paga: a prioridade dela (90) já é o teto.
+- **Com um núcleo e ICPP, o `sem_wait` bloqueia?** Não: quem está no teto não é
+  preemptado por outro usuário do mesmo semáforo, então ele sempre está livre. Com
+  vários núcleos pode bloquear, e é o semáforo que garante a exclusão mútua.
+- **Por que C e J ficam menores com carga?** Sem carga o núcleo fica ocioso: baixa a
+  frequência (`powersave`) e entra em C-states profundos (até 680 µs para acordar). O
+  hackbench o mantém ocupado no clock máximo.
+
+---
+
+## PRJ-08: protocolo de teto (ICPP), 07/12
+
+- **Exclusão mútua:** continua com os semáforos binários e `sem_wait` (o `trywait` é
+  proibido). `can_send`/`can_save` são sincronização (vagas e itens da fila), não exclusão
+  mútua, e ficam sem teto. `sem_display` só é usado por logger e display (não-RT).
+- **Teto de cada semáforo** = maior prioridade entre os usuários (`CEIL_*` em
+  `rt_tasks.h`):
+
+  | Semáforo | Usuários | Teto |
+  |---|---|---|
+  | `cs_u` | (a), (b), (c), (d), (e) | 90 |
+  | `cs_torque` | (a), (c) | 90 |
+  | `cs_v_cmd_1` / `cs_v_cmd_2` | (c), (d) / (c), (e) | 85 |
+  | `cs_u_r` | (d), (e), (h) | 80 |
+  | `cs_x` | (b), (f) | 75 |
+  | `sem_buffer` | (b), (i), logger | 75 |
+  | `cs_x_r` | (f), (i) | 70 |
+  | `cs_x_bar` | (f), (g) | 70 |
+  | `cs_polar` | (g), (h) | 65 |
+  | `sem_end` | todas as RT, uma vez no fim | 90 |
+
+- **`cs_enter(sem, ceiling, &old)`:** guarda política e prioridade, sobe para
+  `SCHED_FIFO`/teto (se a thread estiver abaixo) e **depois** faz `sem_wait`.
+  **`cs_exit(sem, &old)`:** `sem_post` e **depois** restaura. Ao baixar a prioridade, o
+  Linux põe a thread na frente da fila da nova prioridade (`sched(7)`).
+- **Logger:** é `SCHED_OTHER`, mas dentro de `sem_buffer` vira `SCHED_FIFO 75`. Assim o
+  hackbench não o preempta enquanto (b) ou (i) esperam a fila.
+- **Custo (medido, núcleo 0, sem carga):** C médio de (c) 0,97 → 8,28 µs; (h) 1,14 →
+  8,39 µs; (a) inalterada. U passa a 0,062 em um núcleo.
+- **Validação:** erro após 5 s idêntico (0,173/0,122 m); 0 deadlines perdidos com e sem
+  carga, em 1 e em todos os núcleos (`lab/results/`).

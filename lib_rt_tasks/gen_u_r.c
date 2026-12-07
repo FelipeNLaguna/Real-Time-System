@@ -19,6 +19,7 @@ void *gen_u_r(void *data_t_u_r){
     struct timespec start_mono;
     struct timespec start_cpu;
     int ret_clk_n;
+    struct sched_backup old_sched; // scheduling before the ceiling (ICPP)
 
     double e;
     double psi;
@@ -42,15 +43,15 @@ void *gen_u_r(void *data_t_u_r){
         }
 
 //***************************Critical************************************************
-        if(sem_wait_retry(&data_u_r->cs_polar->sem_polar) == -1){
-            perror("gen_u_r: sem_wait cs_polar");
+        if(cs_enter(&data_u_r->cs_polar->sem_polar, CEIL_POLAR, &old_sched) == -1){
+            perror("gen_u_r: cs_enter cs_polar");
             return (void *)(intptr_t)1;
         }
         e = data_u_r->cs_polar->e;
         psi = data_u_r->cs_polar->psi;
         alpha = data_u_r->cs_polar->alpha;
-        if(sem_post(&data_u_r->cs_polar->sem_polar) < 0){
-            perror("gen_u_r: sem_post cs_polar");
+        if(cs_exit(&data_u_r->cs_polar->sem_polar, &old_sched) == -1){
+            perror("gen_u_r: cs_exit cs_polar");
             return (void *)(intptr_t)1;
         }
 //*********************************************************************************
@@ -71,14 +72,14 @@ void *gen_u_r(void *data_t_u_r){
                  + GAMMA_1 * (LAMBDA_3 / LAMBDA_2) * cos_alpha * sinc_alpha * psi;
 
 //***************************Critical************************************************
-        if(sem_wait_retry(&data_u_r->cs_u_r->sem_u_r) == -1){
-            perror("gen_u_r: sem_wait cs_u_r");
+        if(cs_enter(&data_u_r->cs_u_r->sem_u_r, CEIL_U_R, &old_sched) == -1){
+            perror("gen_u_r: cs_enter cs_u_r");
             return (void *)(intptr_t)1;
         }
         data_u_r->cs_u_r->u_r[0] = u_r[0];
         data_u_r->cs_u_r->u_r[1] = u_r[1];
-        if(sem_post(&data_u_r->cs_u_r->sem_u_r) < 0){
-            perror("gen_u_r: sem_post cs_u_r");
+        if(cs_exit(&data_u_r->cs_u_r->sem_u_r, &old_sched) == -1){
+            perror("gen_u_r: cs_exit cs_u_r");
             return (void *)(intptr_t)1;
         }
 //*********************************************************************************

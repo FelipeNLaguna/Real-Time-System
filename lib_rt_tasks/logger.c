@@ -22,6 +22,9 @@ static FILE *open_log_file(const char *file_name, const char *suffix){
 }
 
 // (j) Logger (not real time): takes the records from the queue and writes them to disk.
+// It runs as SCHED_OTHER, but inside the queue critical section cs_enter raises it
+// to SCHED_FIFO with the ceiling CEIL_BUFFER (ICPP), so a normal task (hackbench)
+// cannot preempt it while (b) or (i) wait for sem_buffer.
 // It also keeps the last values for the display.
 // It stops when it is woken up and the queue is empty: main does one extra
 // sem_post(can_save) after all real-time tasks finished.
@@ -31,6 +34,7 @@ void *logger(void *data_t_logger){
     int return_log = 0;
     struct log_record log_item;
     int ret_take;
+    struct sched_backup old_sched; // scheduling before the ceiling (ICPP)
 
     FILE *y_file = open_log_file(data_logger->file_name, "_y.dat");
     if(y_file == NULL){
@@ -50,14 +54,14 @@ void *logger(void *data_t_logger){
             return_log = 1;
             break;
         }
-        if(sem_wait_retry(&data_logger->cs_buffer->sem_buffer) == -1){
-            perror("logger: sem_wait sem_buffer");
+        if(cs_enter(&data_logger->cs_buffer->sem_buffer, CEIL_BUFFER, &old_sched) == -1){
+            perror("logger: cs_enter sem_buffer");
             return_log = 1;
             break;
         }
         ret_take = buffer_take(&log_item, &data_logger->cs_buffer->buf);
-        if(sem_post(&data_logger->cs_buffer->sem_buffer) < 0){
-            perror("logger: sem_post sem_buffer");
+        if(cs_exit(&data_logger->cs_buffer->sem_buffer, &old_sched) == -1){
+            perror("logger: cs_exit sem_buffer");
             return_log = 1;
             break;
         }

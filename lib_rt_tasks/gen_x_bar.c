@@ -17,6 +17,7 @@ void *gen_x_bar(void *data_t_x_bar){
     struct timespec start_mono;
     struct timespec start_cpu;
     int ret_clk_n;
+    struct sched_backup old_sched; // scheduling before the ceiling (ICPP)
 
     double x[3];
     double x_r[3];
@@ -39,29 +40,29 @@ void *gen_x_bar(void *data_t_x_bar){
         }
 
 //***************************Critical************************************************
-        if(sem_wait_retry(&data_x_bar->cs_x->sem_x) == -1){
-            perror("gen_x_bar: sem_wait cs_x");
+        if(cs_enter(&data_x_bar->cs_x->sem_x, CEIL_X, &old_sched) == -1){
+            perror("gen_x_bar: cs_enter cs_x");
             return (void *)(intptr_t)1;
         }
         x[0] = data_x_bar->cs_x->x[0];
         x[1] = data_x_bar->cs_x->x[1];
         x[2] = data_x_bar->cs_x->x[2];
-        if(sem_post(&data_x_bar->cs_x->sem_x) < 0){
-            perror("gen_x_bar: sem_post cs_x");
+        if(cs_exit(&data_x_bar->cs_x->sem_x, &old_sched) == -1){
+            perror("gen_x_bar: cs_exit cs_x");
             return (void *)(intptr_t)1;
         }
 //*********************************************************************************
 
 //***************************Critical************************************************
-        if(sem_wait_retry(&data_x_bar->cs_x_r->sem_x_r) == -1){
-            perror("gen_x_bar: sem_wait cs_x_r");
+        if(cs_enter(&data_x_bar->cs_x_r->sem_x_r, CEIL_X_R, &old_sched) == -1){
+            perror("gen_x_bar: cs_enter cs_x_r");
             return (void *)(intptr_t)1;
         }
         x_r[0] = data_x_bar->cs_x_r->x_r[0];
         x_r[1] = data_x_bar->cs_x_r->x_r[1];
         x_r[2] = data_x_bar->cs_x_r->x_r[2];
-        if(sem_post(&data_x_bar->cs_x_r->sem_x_r) < 0){
-            perror("gen_x_bar: sem_post cs_x_r");
+        if(cs_exit(&data_x_bar->cs_x_r->sem_x_r, &old_sched) == -1){
+            perror("gen_x_bar: cs_exit cs_x_r");
             return (void *)(intptr_t)1;
         }
 //*********************************************************************************
@@ -77,15 +78,15 @@ void *gen_x_bar(void *data_t_x_bar){
         x_bar[2] = wrap_angle(diff[2]); // theta - theta_r inside (-pi, pi]
 
 //***************************Critical************************************************
-        if(sem_wait_retry(&data_x_bar->cs_x_bar->sem_x_bar) == -1){
-            perror("gen_x_bar: sem_wait cs_x_bar");
+        if(cs_enter(&data_x_bar->cs_x_bar->sem_x_bar, CEIL_X_BAR, &old_sched) == -1){
+            perror("gen_x_bar: cs_enter cs_x_bar");
             return (void *)(intptr_t)1;
         }
         data_x_bar->cs_x_bar->x_bar[0] = x_bar[0];
         data_x_bar->cs_x_bar->x_bar[1] = x_bar[1];
         data_x_bar->cs_x_bar->x_bar[2] = x_bar[2];
-        if(sem_post(&data_x_bar->cs_x_bar->sem_x_bar) < 0){
-            perror("gen_x_bar: sem_post cs_x_bar");
+        if(cs_exit(&data_x_bar->cs_x_bar->sem_x_bar, &old_sched) == -1){
+            perror("gen_x_bar: cs_exit cs_x_bar");
             return (void *)(intptr_t)1;
         }
 //*********************************************************************************

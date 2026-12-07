@@ -17,6 +17,7 @@ void *gen_polar(void *data_t_polar){
     struct timespec start_mono;
     struct timespec start_cpu;
     int ret_clk_n;
+    struct sched_backup old_sched; // scheduling before the ceiling (ICPP)
 
     double x_bar[3];
     double e;
@@ -37,15 +38,15 @@ void *gen_polar(void *data_t_polar){
         }
 
 //***************************Critical************************************************
-        if(sem_wait_retry(&data_polar->cs_x_bar->sem_x_bar) == -1){
-            perror("gen_polar: sem_wait cs_x_bar");
+        if(cs_enter(&data_polar->cs_x_bar->sem_x_bar, CEIL_X_BAR, &old_sched) == -1){
+            perror("gen_polar: cs_enter cs_x_bar");
             return (void *)(intptr_t)1;
         }
         x_bar[0] = data_polar->cs_x_bar->x_bar[0];
         x_bar[1] = data_polar->cs_x_bar->x_bar[1];
         x_bar[2] = data_polar->cs_x_bar->x_bar[2];
-        if(sem_post(&data_polar->cs_x_bar->sem_x_bar) < 0){
-            perror("gen_polar: sem_post cs_x_bar");
+        if(cs_exit(&data_polar->cs_x_bar->sem_x_bar, &old_sched) == -1){
+            perror("gen_polar: cs_exit cs_x_bar");
             return (void *)(intptr_t)1;
         }
 //*********************************************************************************
@@ -57,15 +58,15 @@ void *gen_polar(void *data_t_polar){
 
 //***************************Critical************************************************
         // e, psi and alpha are written together, so (h) never mixes two activations
-        if(sem_wait_retry(&data_polar->cs_polar->sem_polar) == -1){
-            perror("gen_polar: sem_wait cs_polar");
+        if(cs_enter(&data_polar->cs_polar->sem_polar, CEIL_POLAR, &old_sched) == -1){
+            perror("gen_polar: cs_enter cs_polar");
             return (void *)(intptr_t)1;
         }
         data_polar->cs_polar->e = e;
         data_polar->cs_polar->psi = psi;
         data_polar->cs_polar->alpha = alpha;
-        if(sem_post(&data_polar->cs_polar->sem_polar) < 0){
-            perror("gen_polar: sem_post cs_polar");
+        if(cs_exit(&data_polar->cs_polar->sem_polar, &old_sched) == -1){
+            perror("gen_polar: cs_exit cs_polar");
             return (void *)(intptr_t)1;
         }
 //*********************************************************************************
