@@ -21,13 +21,6 @@ static FILE *open_log_file(const char *file_name, const char *suffix){
     return file;
 }
 
-// (j) Logger (not real time): takes the records from the queue and writes them to disk.
-// It runs as SCHED_OTHER, but inside the queue critical section cs_enter raises it
-// to SCHED_FIFO with the ceiling CEIL_BUFFER (ICPP), so a normal task (hackbench)
-// cannot preempt it while (b) or (i) wait for sem_buffer.
-// It also keeps the last values for the display.
-// It stops when it is woken up and the queue is empty: main does one extra
-// sem_post(can_save) after all real-time tasks finished.
 void *logger(void *data_t_logger){
 
     Logger *data_logger = (Logger *)data_t_logger;
